@@ -160,6 +160,11 @@ def resolve_mart(topic_index: dict[str, Any], slug: str) -> dict[str, Any]:
     risolta da lab-connectors): nessuna fetch del registry del repo. Se
     l'artefatto non ha la vista, ricade sul ``registry/registry.json`` del repo
     produttore, ricavato dalla parte ``dataset`` dello slug.
+
+    Nota: con la vista, se il dataset del mart non è nel catalogo il mart si
+    risolve comunque (il path è valido) ma ``registry_source`` resta vuoto.
+    È uno stato incoerente del produttore, già segnalato da ACB come
+    ``mart_without_dataset`` in ``checks``.
     """
     dataset_part = slug.split("__", 1)[0]
     ds = find_dataset_entry(topic_index, dataset_part)
