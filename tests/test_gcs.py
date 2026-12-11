@@ -156,6 +156,72 @@ def test_resolve_mart_unknown(monkeypatch, mart_index):
         resolve_mart(mart_index, "unknown_ds")
 
 
+_MART_VIEW = {
+    "anzianita__anzianita_comparti": {
+        "dataset": "anzianita",
+        "layout": "year",
+        "location": {
+            "type": "gcs",
+            "path": "gs://dataciviclab-mart/conto-annuale/anzianita/2024/anzianita_comparti.parquet",
+            "multi_file": False,
+        },
+    },
+    "anzianita__altra_tabella": {
+        "dataset": "anzianita",
+        "layout": "year",
+        "location": {
+            "type": "gcs",
+            "path": "gs://dataciviclab-mart/conto-annuale/anzianita/2024/altra_tabella.parquet",
+            "multi_file": False,
+        },
+    },
+}
+
+
+@pytest.fixture
+def mart_view_index(mart_index):
+    """Indice con la vista ``marts`` materializzata da ACB."""
+    mart_index["marts"] = dict(_MART_VIEW)
+    return mart_index
+
+
+def _no_registry(repo):
+    raise AssertionError("con topic_index.marts non si carica il registry del repo")
+
+
+def test_resolve_mart_from_view_without_registry(monkeypatch, mart_view_index):
+    monkeypatch.setattr(resolver, "load_registry_github", _no_registry)
+
+    resolved = resolve_mart(mart_view_index, "anzianita__anzianita_comparti")
+
+    assert resolved["layer"] == "mart"
+    assert resolved["dataset"] == "anzianita"
+    assert resolved["table"] == "anzianita_comparti"
+    assert resolved["gs_path"].startswith("gs://dataciviclab-mart/")
+    assert resolved["read_paths"][0].startswith("https://storage.googleapis.com/")
+
+
+def test_resolve_mart_from_view_dataset_slug_single(monkeypatch, mart_index):
+    mart_index["marts"] = {"anzianita__anzianita_comparti": _MART_VIEW["anzianita__anzianita_comparti"]}
+    monkeypatch.setattr(resolver, "load_registry_github", _no_registry)
+
+    resolved = resolve_mart(mart_index, "anzianita")
+    assert resolved["slug"] == "anzianita__anzianita_comparti"
+
+
+def test_resolve_mart_from_view_dataset_slug_ambiguous(monkeypatch, mart_view_index):
+    monkeypatch.setattr(resolver, "load_registry_github", _no_registry)
+    with pytest.raises(GcsResolveError, match="dataset__table"):
+        resolve_mart(mart_view_index, "anzianita")
+
+
+def test_resolve_mart_from_view_without_location(monkeypatch, mart_index):
+    mart_index["marts"] = {"anzianita__rotto": {"dataset": "anzianita", "layout": "flat"}}
+    monkeypatch.setattr(resolver, "load_registry_github", _no_registry)
+    with pytest.raises(GcsResolveError, match="senza location GCS nel topic_index"):
+        resolve_mart(mart_index, "anzianita__rotto")
+
+
 def test_resolve_dispatch_and_bad_layer(sample_index):
     assert resolve(sample_index, "ispra_ru_base", layer="clean")["layer"] == "clean"
     with pytest.raises(GcsResolveError, match="Layer"):

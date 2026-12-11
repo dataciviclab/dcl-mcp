@@ -128,16 +128,71 @@ def describe_parquet_columns(read_paths: list[str]) -> list[dict[str, Any]] | No
         return None
 
 
+def _resolve_mart_from_index(
+    index: dict[str, Any], slug: str
+) -> tuple[str, dict[str, Any]] | None:
+    """Risolve uno slug mart da ``topic_index.marts`` (artefatto ACB).
+
+    Ritorna ``(slug, entry)`` oppure ``None`` se il dataset non ha mart
+    nell'indice: in quel caso il chiamante usa il registry del repo (fallback
+    per artefatti vecchi).
+    """
+    entry = index.get(slug)
+    if entry is not None:
+        return slug, entry
+
+    matches = {key: value for key, value in index.items() if value.get("dataset") == slug}
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise GcsResolveError(
+            f"'{slug}' ha {len(matches)} mart — usa lo slug completo dataset__table: "
+            f"{sorted(matches)}"
+        )
+    mart_slug, mart_entry = next(iter(matches.items()))
+    return mart_slug, mart_entry
+
+
 def resolve_mart(topic_index: dict[str, Any], slug: str) -> dict[str, Any]:
     """Risolvi un mart: slug ``dataset__table`` (o dataset con un solo mart).
 
-    Gli slug mart non esistono nel topic_index: il repo produttore si
-    ricava dalla parte ``dataset`` dello slug (o dallo slug dataset intero).
+    Preferisce ``topic_index.marts`` (vista materializzata da ACB, location già
+    risolta da lab-connectors): nessuna fetch del registry del repo. Se
+    l'artefatto non ha la vista, ricade sul ``registry/registry.json`` del repo
+    produttore, ricavato dalla parte ``dataset`` dello slug.
+
+    Nota: con la vista, se il dataset del mart non è nel catalogo il mart si
+    risolve comunque (il path è valido) ma ``registry_source`` resta vuoto.
+    È uno stato incoerente del produttore, già segnalato da ACB come
+    ``mart_without_dataset`` in ``checks``.
     """
     dataset_part = slug.split("__", 1)[0]
     ds = find_dataset_entry(topic_index, dataset_part)
     meta = (topic_index.get("by_slug") or {}).get(dataset_part) or {}
     repo = (ds or {}).get("registry_source") or meta.get("registry_source") or ""
+
+    index = topic_index.get("marts")
+    if isinstance(index, dict) and index:
+        resolved = _resolve_mart_from_index(index, slug)
+        if resolved is not None:
+            mart_slug, entry = resolved
+            location = entry.get("location") or {}
+            path = location.get("path") or ""
+            if not path:
+                raise GcsResolveError(
+                    f"Mart '{mart_slug}' senza location GCS nel topic_index."
+                )
+            return {
+                "slug": mart_slug,
+                "layer": "mart",
+                "name": mart_slug,
+                "dataset": entry.get("dataset") or dataset_part,
+                "table": mart_slug.split("__", 1)[1] if "__" in mart_slug else mart_slug,
+                "registry_source": repo,
+                "gs_path": path,
+                "read_paths": to_read_paths(path),
+            }
+
     if not repo:
         raise GcsResolveError(
             f"Nessun repo produttore associato a '{dataset_part}' — "
