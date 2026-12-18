@@ -213,6 +213,23 @@ def test_explore_not_found_no_match_has_hint(sample_index):
     assert "find(query=" in card["hint"]
 
 
+def test_unknown_query_tokens_ignores_numbers_and_includes_mart_metadata(sample_index):
+    import copy
+
+    from dcl_mcp.context.search import unknown_query_tokens
+
+    index = copy.deepcopy(sample_index)
+    index["marts"]["ispra_ru_base__mart_comuni"].update(
+        {
+            "table": "mart_granulare",
+            "primary_key": ["codiceraro"],
+            "description": "descr raraparola",
+        }
+    )
+    assert unknown_query_tokens(index, "rifiuti 1999") == []
+    assert unknown_query_tokens(index, "granulare codiceraro raraparola") == []
+
+
 def test_explore_resolves_mart_slug(sample_index):
     """Slug mart (dataset__table) collegati al dataset padre (audit giro 4)."""
     known = explore_ref(sample_index, "ispra_ru_base__mart_comuni")

@@ -527,6 +527,14 @@ def _index_vocabulary(topic_index: dict[str, Any]) -> set[str]:
     for ds in flatten_datasets(topic_index.get("datasets") or {}):
         for value, _kind in dataset_fields(ds):
             _add(value)
+    for slug, mart in (topic_index.get("marts") or {}).items():
+        _add(slug)
+        if isinstance(mart, dict):
+            _add(mart.get("table"))
+            _add(mart.get("name"))
+            _add(mart.get("description"))
+            for column in mart.get("primary_key") or []:
+                _add(column)
     for repo, card in (topic_index.get("repos") or {}).items():
         _add(repo)
         if isinstance(card, dict):
@@ -566,6 +574,10 @@ def unknown_query_tokens(topic_index: dict[str, Any], query: str) -> list[str]:
     vocab = _index_vocabulary(topic_index)
     missing: list[str] = []
     for token in tokens:
+        # Anni e numeri sono filtri (periodo, importi, ecc.), non vocabolario:
+        # non sono "token assenti dal catalogo" da suggerire di togliere.
+        if token.isdigit():
+            continue
         forms = _query_forms(token)
         if forms & vocab or token in vocab:
             continue

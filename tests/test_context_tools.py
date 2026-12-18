@@ -359,6 +359,24 @@ def test_find_ambiguous_cig_and_oov_hints():
     assert "xyzluogo" in place["hint"]
     assert "comune" in place["hint"]
 
+    # CUP da solo: hint dedicato quando il catalogo ha risultati
+    import copy
+
+    index = copy.deepcopy(SAMPLE_INDEX)
+    index["datasets"]["anac"][0]["columns"].append(
+        {
+            "name": "cup",
+            "type": "VARCHAR",
+            "role": "dimension",
+            "semantic_type": "cup_code",
+            "description": "Codice Unico di Progetto",
+        }
+    )
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(index))
+    cup = context_tools.find(query="CUP")["content"]
+    assert cup["results"]
+    assert "Codice Unico di Progetto" in cup["hint"]
+
 
 @pytest.mark.contract
 def test_find_mart_only_tokens_do_not_flood():
