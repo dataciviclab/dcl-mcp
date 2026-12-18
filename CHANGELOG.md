@@ -17,11 +17,17 @@ Storia completa: `git log`.
 - `find(type="mart")`: ricerca dei mart per slug/table
   (`dataset__table`); i risultati dataset includono `marts` (slug). Nella
   ricerca generica i mart compaiono solo per query che nominano un
-  riferimento mart (`mart` o `__`).
+  riferimento mart (`mart` o `__`). Lo slug esatto di un mart vince sempre
+  (anche con `type="mart"`); il token generico `mart` non entra nello scoring;
+  query formate solo da `mart`/`__mart` danno zero risultati. `gcs_available`
+  di un mart dipende solo dalla `location` del mart.
+- `explore` accetta il prefisso tipizzato `mart:<slug>`.
+
 ### Fixed
 
 - `find(domain=...)` valida il dominio come `lab_map` (`ok:false` +
-  `valid_domains` invece di zero risultati silenziosi).
+  `valid_domains` invece di zero risultati silenziosi); `domain=""` resta
+  nessun filtro.
 - `explore(mart)` non perde più il `note` di un mart non noto quando le
   colonne sono disponibili.
 - Docs: `clean_rows` (somma partizioni v8), raw → CLI `toolkit` (non più

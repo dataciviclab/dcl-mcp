@@ -707,8 +707,16 @@ def search_index(
             elif isinstance(grain, str):
                 fields.append((grain, "tag"))
             score = _score_entity(scoring_query, fields, word_cache, idf)
+            exact_slug = raw_query.strip() == mart_slug.lower()
             table_tokens = {part for part in str(table).lower().split("_") if part}
-            if len(original_token_set) >= 2 and table_tokens == original_token_set:
+            if exact_slug:
+                # Lo slug esatto (`dataset__table`) è l'identificativo con cui
+                # l'agente ritrova un mart visto in explore(): deve vincere
+                # sempre, prima dello scoring lessicale (che qui ha perso il
+                # token "mart" e gli underscore). I filtri domain/type restano
+                # applicati subito sotto.
+                score = 1000
+            elif len(original_token_set) >= 2 and table_tokens == original_token_set:
                 # La tabella si chiama esattamente come la query (es.
                 # "mart mensile" → mart_mensile): match più specifico dei
                 # mart che contengono solo uno dei token.
@@ -732,7 +740,7 @@ def search_index(
                     # senza location anche se il dataset padre ha un parquet.
                     "gcs_available": bool((mart_meta.get("location") or {}).get("path")),
                     "score": score,
-                    "matched": _matched_fields(scoring_query, fields)[:4],
+                    "matched": ["slug"] if exact_slug else _matched_fields(scoring_query, fields)[:4],
                 }
             )
 

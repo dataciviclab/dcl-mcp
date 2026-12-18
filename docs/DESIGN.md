@@ -114,7 +114,14 @@ repo → domain → source → analysis.
   slug/table (`dataset__table`) e, se presenti un giorno, name/description/
   grain. I risultati dataset includono `marts` (slug); nella ricerca generica
   i mart entrano solo quando la query nomina un riferimento mart (`mart` o
-  `__`) per non inondare i risultati comuni.
+  `__`) per non inondare i risultati comuni. Il token `mart`/`__` è solo un
+  segnale di inclusione: non entra nello scoring (altrimenti tutti i mart
+  pareggerebbero). Lo slug esatto di un mart (`dataset__table`) vince sempre
+  su dataset padre e mart fratelli, dopo i filtri `type=`/`domain=`. Le query
+  formate solo da `mart`/`__mart` danno zero risultati; una query con la sola
+  parola generica `mart` su `type="dataset"` resta invariata.
+- `explore` accetta il prefisso tipizzato `mart:<slug>`; `gcs_available` di un
+  mart usa solo la `location` del mart (non eredita il parquet del padre).
 - `explore(dataset)` ricava `marts` da `mart_refs` **e** da `topic_index.marts`
   (recupera i mart orfani) e `published_years` dalle chiavi di `partitions`
   (per i glob `snapshot_year` è `null`). `lab_map(view="datasets")` aggiunge
