@@ -122,6 +122,8 @@ def mart_index(sample_index):
         "domain": None,
         "category": "pa",
     }
+    # Questo fixture collauda il fallback registry (topic_index senza `marts`).
+    sample_index.pop("marts", None)
     return sample_index
 
 

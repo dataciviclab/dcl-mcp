@@ -119,6 +119,47 @@ SAMPLE_INDEX: dict[str, Any] = {
             }
         ],
     },
+    "marts": {
+        "ispra_ru_base__mart_comuni": {
+            "dataset": "ispra_ru_base",
+            "layout": "year",
+            "location": {
+                "type": "gcs",
+                "path": "gs://dataciviclab-mart/rifiuti-urbani/ispra_ru_base/2024/mart_comuni.parquet",
+                "multi_file": False,
+            },
+        },
+    },
+    "sources": {
+        "ispra": {
+            "name": "ISPRA — Istituto Superiore per la Protezione e la Ricerca Ambientale",
+            "protocol": "ckan",
+            "portal_url": "https://www.dati.gov.it",
+            "license": "cc-by-4.0",
+            "license_status": "declared",
+            "license_title": "Creative Commons Attribution 4.0",
+            "verdict": "STABLE",
+            "freshness_hours": 2.5,
+            "coverage_probed_pct": 97.5,
+            "coverage_status": "partial",
+            "last_inventory": "2026-12-17T10:00:00+00:00",
+        },
+        "anac": {
+            "name": "ANAC — Open Data",
+            "protocol": "ckan",
+            "portal_url": "https://dati.anticorruzione.it/opendata",
+            "license": None,
+            "license_status": "mixed",
+            "verdict": "STABLE",
+            "freshness_hours": 17.0,
+            "last_inventory": "2026-12-17T10:00:00+00:00",
+        },
+    },
+    "sources_generated_at": "2026-12-17T10:05:00+00:00",
+    "usage": {
+        "ispra": {"n_datasets": 1, "n_published": 1, "tracked": True},
+        "anac": {"n_datasets": 1, "n_published": 1, "tracked": True},
+    },
     "domains": [
         {
             "slug": "territorio-ambiente",

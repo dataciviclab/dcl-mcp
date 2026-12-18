@@ -242,7 +242,12 @@ def join_suggestions(
         "europei→eu, fondi→finanziamenti). Below a minimum score results are "
         "dropped and `hint` explains why (text search does not index place "
         "names: use gcs_query on `comune`/`codice_istat`). "
-        "Filters: type= (dataset|repo|domain|source|analysis), domain=, limit=. "
+        "Filters: type= (dataset|repo|domain|source|analysis|mart), domain= "
+        "(validated: unknown domain returns ok=false with valid_domains), "
+        "limit=. type='mart' searches mart slugs/tables (dataset__table) and "
+        "returns dataset/table/layout; generic queries include marts only "
+        "when the query names a mart ref, while dataset results list their "
+        "`marts` slugs. "
         "Returns type + parent pointers + score; total_catalog is the number "
         "of matches in the catalog, returned is how many you actually see "
         "(<= limit). Dataset results also carry snippet, years, n_columns, "
@@ -277,6 +282,18 @@ def find(
                 "valid_types": list(ENTITY_TYPES),
             }
         data = ctx_fetch.load_topic_index()
+        if domain is not None:
+            valid_domains = [
+                d.get("slug")
+                for d in (data.get("domains") or [])
+                if isinstance(d, dict) and d.get("slug")
+            ]
+            if domain not in valid_domains:
+                return {
+                    "ok": False,
+                    "error": f"Dominio '{domain}' non valido. Domini: {valid_domains}",
+                    "valid_domains": valid_domains,
+                }
         # Tutti i match prima del taglio: `total_catalog` deve essere un
         # totale, non `len(results)` (era al massimo `limit`).
         matched = search_index(data, query, entity_type=type, domain=domain, limit=None)
@@ -359,7 +376,11 @@ def find(
 @mcp.tool(
     description=(
         "Deep-dive any Lab entity by ref: dataset slug, repo name, domain slug, "
-        "source id, or analysis slug. Returns card + children + routing hints. "
+        "source id, mart slug (dataset__table), or analysis slug. Returns card "
+        "+ children + routing hints. Source cards include ACB source metadata "
+        "(readable name, portal/license, verdict/freshness, usage). Dataset "
+        "cards include published_years from partitions (including glob "
+        "datasets) and marts from topic_index.marts (orphans included). "
         "The payload has as_of (catalog build time); a dataset/mart card has "
         "snapshot_year (year of the published GCS file, if in the path) and "
         "the pipeline freshness (last_run, run_year, repo_updated_at) and a "
@@ -370,6 +391,7 @@ def find(
 )
 def explore(ref: str) -> dict[str, object]:
     def _exec() -> dict[str, object]:
+        started = time.perf_counter()
         data = ctx_fetch.load_topic_index()
         content = explore_ref(data, ref)
         # Mart: lo schema reale (wide) esiste solo nel parquet — il
@@ -390,6 +412,7 @@ def explore(ref: str) -> dict[str, object]:
             # Colonne: DESCRIBE sul parquet pubblicato (footer-only). Il
             # registry non porta lo schema dei mart (26.575 colonne nel
             # workspace: +590 KB per dati che il parquet espone già).
+            prior_note = content.get("note")
             columns = describe_parquet_columns(resolved["read_paths"]) if resolved else None
             if columns:
                 content["columns"] = columns
@@ -402,18 +425,30 @@ def explore(ref: str) -> dict[str, object]:
                         "Colonne dal parquet (DESCRIBE): solo nome e tipo. "
                         "role e semantic_type non sono disponibili per i mart."
                     )
-                content.pop("note", None)
+                if prior_note:
+                    content["note"] = prior_note
+                else:
+                    content.pop("note", None)
             else:
                 # Non indurre a usare le colonne del clean: rimuovile e dichiara.
                 content.pop("columns", None)
-                content["note"] = (
+                note = (
                     "Schema del mart non disponibile — "
                     "apri con SELECT * FROM _data LIMIT 1 (gcs_query)."
                 )
+                if prior_note:
+                    note = f"{note} {prior_note}"
+                content["note"] = note
             # La card è del mart: via i campi che descrivono il clean parent
             # (righe dello snapshot, lista dei mart fratelli) — restavano
             # accanto a quelli del mart e si contraddicevano.
-            for stale in ("clean_rows", "clean_rows_note", "clean_rows_scope", "marts"):
+            for stale in (
+                "clean_rows",
+                "clean_rows_note",
+                "clean_rows_scope",
+                "published_years",
+                "marts",
+            ):
                 content.pop(stale, None)
             if resolved is not None:
                 # Un solo nome per il path (`gcs_path`, come la card dataset)
@@ -443,6 +478,7 @@ def explore(ref: str) -> dict[str, object]:
                 "found": bool(content.get("found")) if isinstance(content, dict) else None,
                 "entity": content.get("type") if isinstance(content, dict) else None,
             },
+            int((time.perf_counter() - started) * 1000),
         )
         return {"content": content, **catalog_meta(data), "ok": True}
 

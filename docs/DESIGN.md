@@ -59,9 +59,12 @@ delle chiamate (audit usabilità 2026-11-23).
 
 ## `clean_rows` non è la serie completa
 
-`clean_rows` è il conteggio dell'ultimo snapshot clean pubblicato dal
-producer. Per numeri citabili usare `query_hint` (`count(*)`) via
-`gcs_query`.
+Con `topic_index` v8 `clean_rows` è la **somma delle righe delle partizioni
+pubblicate** (`partitions`); senza `partitions` ricade sull'ultimo snapshot
+clean pubblicato dal producer. Per numeri citabili usare `query_hint`
+(`count(*)`) via `gcs_query`. La card dataset espone anche `published_years`
+(dagli anni di `partitions`): è l'unico modo per conoscere gli anni pubblicati
+quando il path è un glob e `snapshot_year` resta `null`.
 
 ## `join_suggestions`: come deriva i join
 
@@ -97,6 +100,25 @@ producer. Per numeri citabili usare `query_hint` (`count(*)`) via
 In caso di collisione di slug (es. repo e analysis con lo stesso nome)
 `explore("analysis:slug")` forza il tipo; senza prefisso l'ordine è dataset →
 repo → domain → source → analysis.
+
+## Fonti, mart e anni pubblicati (2026-12-18)
+
+- `explore(<source_id>)` include i metadati che ACB pubblica in
+  `topic_index.sources`: `name` leggibile, `portal_url`, `base_url`, licenza
+  (`license`/`license_status`/`license_title`/`license_url`/`license_attribution`),
+  `verdict`, `freshness_hours` (età dell'osservazione SO, non del dato),
+  copertura probe e `last_inventory`; `usage` da `topic_index.usage` quando
+  presente. `find(type="source")` cerca anche sul `name` leggibile e include
+  fonti con scheda anche se non hanno dataset.
+- I mart sono un tipo di entità ricercabile: `find(type="mart")` cerca
+  slug/table (`dataset__table`) e, se presenti un giorno, name/description/
+  grain. I risultati dataset includono `marts` (slug); nella ricerca generica
+  i mart entrano solo quando la query nomina un riferimento mart (`mart` o
+  `__`) per non inondare i risultati comuni.
+- `explore(dataset)` ricava `marts` da `mart_refs` **e** da `topic_index.marts`
+  (recupera i mart orfani) e `published_years` dalle chiavi di `partitions`
+  (per i glob `snapshot_year` è `null`). `lab_map(view="datasets")` aggiunge
+  `latest_partition`.
 
 ## `find`: totali e affidabilità
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from typing import Any
 
 from dcl_mcp import telemetry
@@ -138,8 +139,9 @@ def _run_query(read_paths: list[str], sql: str, limit: int) -> tuple[list[str], 
         "(quando è stato costruito il catalogo) e l'aggiornamento della "
         "pipeline (last_run, run_year): servono a datare un numero. "
         "Scopri gli slug con find()/explore() — explore restituisce anche "
-        "columns e gcs_path. Serve solo per i dati pubblicati: per "
-        "raw/contratti/pipeline usa il MCP toolkit."
+        "columns, gcs_path, published_years e i metadati della fonte. Serve "
+        "solo per i dati pubblicati (clean/mart): per raw/contratti/pipeline "
+        "usa la CLI `toolkit` sul repo locale."
     ),
     structured_output=True,
 )
@@ -147,6 +149,7 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
     """Esegue una SELECT read-only su parquet GCS pubblici."""
 
     def _exec() -> dict[str, Any]:
+        started = time.perf_counter()
         try:
             requested = int(limit) if limit else _DEFAULT_LIMIT
             safe_limit = max(1, min(requested, _MAX_LIMIT))
@@ -198,11 +201,15 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
                 "gcs_query",
                 {"slug": resolved["slug"], "layer": resolved["layer"], "limit": safe_limit},
                 {"n_rows": len(rows), "truncated": truncated, "ok": True},
+                int((time.perf_counter() - started) * 1000),
             )
             return payload
         except GcsResolveError as exc:
             telemetry.record(
-                "gcs_query", {"slug": slug, "layer": layer}, {"ok": False, "error": str(exc)[:200]}
+                "gcs_query",
+                {"slug": slug, "layer": layer},
+                {"ok": False, "error": str(exc)[:200]},
+                int((time.perf_counter() - started) * 1000),
             )
             return {"ok": False, "error": str(exc)}
 

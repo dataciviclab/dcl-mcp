@@ -5,6 +5,32 @@ Storia completa: `git log`.
 
 ## [Unreleased]
 
+### Added — parità con ACB (2026-12-18)
+
+- `explore(source)` espone i metadati ACB della fonte (`name`, portale,
+  licenza, `verdict`, `freshness_hours`, copertura, `last_inventory`,
+  `usage`); `find(type="source")` cerca anche sul nome leggibile.
+- `explore(dataset)` espone `published_years` dalle `partitions` (anche per i
+  dataset glob, dove `snapshot_year` è null) e ricava `marts` anche da
+  `topic_index.marts` (recupera i mart orfani). `lab_map(view="datasets")`
+  aggiunge `latest_partition`.
+- `find(type="mart")`: ricerca dei mart per slug/table
+  (`dataset__table`); i risultati dataset includono `marts` (slug). Nella
+  ricerca generica i mart compaiono solo per query che nominano un
+  riferimento mart (`mart` o `__`).
+- Diagnostica discovery: `dcl_mcp.context.eval` (puro) +
+  `scripts/diagnose_discovery.py` + eval set in `tests/data/find_eval.jsonl`
+  (109 casi, dalla diagnostica 2026-11); test in `tests/test_discovery_eval.py`.
+
+### Fixed
+
+- `find(domain=...)` valida il dominio come `lab_map` (`ok:false` +
+  `valid_domains` invece di zero risultati silenziosi).
+- `explore(mart)` non perde più il `note` di un mart non noto quando le
+  colonne sono disponibili.
+- Docs: `clean_rows` (somma partizioni v8), raw → CLI `toolkit` (non più
+  MCP toolkit), `DCL_MCP_SEARCH_LOG` documentato.
+
 ### Changed — ricerca
 
 - `find` somma le componenti di punteggio invece di prendere il massimo: un

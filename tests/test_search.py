@@ -271,6 +271,50 @@ def test_explore_source_dedupes_slugs(sample_index):
     assert src["n_datasets"] == 1
 
 
+def test_explore_source_includes_acb_metadata(sample_index):
+    src = explore_ref(sample_index, "anac")
+    assert src["type"] == "source"
+    assert src["name"] == "ANAC — Open Data"
+    assert src["license_status"] == "mixed"
+    assert src["portal_url"].startswith("https://dati.anticorruzione.it")
+    assert src["freshness_hours"] == 17.0
+
+
+def test_search_mart_entity_and_generic_query(sample_index):
+    # type=mart esplicito trova per slug/table
+    marts = search_index(sample_index, "mart_comuni", entity_type="mart")
+    assert marts and marts[0]["type"] == "mart"
+    assert marts[0]["slug"] == "ispra_ru_base__mart_comuni"
+    assert marts[0]["dataset"] == "ispra_ru_base"
+    # una query generica non inonda con i mart (solo dataset/repo/analysis)
+    generic = search_index(sample_index, "rifiuti")
+    assert all(r["type"] != "mart" for r in generic)
+    # un riferimento mart esplicito lo porta anche nel default
+    explicit = search_index(sample_index, "ispra_ru_base__mart_comuni")
+    assert explicit and explicit[0]["type"] == "mart"
+
+
+def test_search_mart_domain_filter(sample_index):
+    assert search_index(
+        sample_index, "mart_comuni", entity_type="mart", domain="territorio-ambiente"
+    )
+    assert search_index(
+        sample_index, "mart_comuni", entity_type="mart", domain="finanza-pubblica"
+    ) == []
+
+
+def test_dataset_listing_and_card_expose_published_years(sample_index):
+    from dcl_mcp.context.search import dataset_listing
+
+    rows = {r["slug"]: r for r in dataset_listing(sample_index)}
+    assert rows["ispra_ru_base"]["latest_partition"] == 2024
+    assert "published_years" not in rows["ispra_ru_base"]  # payload compatto
+    assert rows["bdap_entrate_stato"]["latest_partition"] is None
+
+    card = explore_ref(sample_index, "ispra_ru_base")
+    assert card["published_years"] == [2023, 2024]
+
+
 def test_explore_not_found(sample_index):
     assert explore_ref(sample_index, "nope")["found"] is False
 

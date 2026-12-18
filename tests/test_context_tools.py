@@ -229,14 +229,124 @@ def test_find_invalid_type_is_honest():
     _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
     _use_fake(fake)
 
-    result = context_tools.find(query="appalti", type="mart")
+    result = context_tools.find(query="appalti", type="boh")
 
     assert result["ok"] is False
-    assert "mart" in result["error"]
+    assert "boh" in result["error"]
     assert "dataset" in result["valid_types"]
+    assert "mart" in result["valid_types"]
 
     # Gli alias storici continuano a funzionare.
     assert context_tools.find(query="appalti", type="datasets")["content"]["ok"] is True
+
+
+@pytest.mark.contract
+def test_find_invalid_domain_is_honest():
+    """domain= sconosciuto non deve sembrare zero risultati del catalogo."""
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+
+    result = context_tools.find(query="rifiuti", domain="dominio-inesistente")
+
+    assert result["ok"] is False
+    assert "dominio-inesistente" in result["error"]
+    assert "territorio-ambiente" in result["valid_domains"]
+
+
+@pytest.mark.contract
+def test_explore_source_exposes_acb_metadata():
+    """ACB pubblica name/licenza/portale/verdict: explore(source) li espone."""
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+
+    card = context_tools.explore(ref="ispra")["content"]
+
+    assert card["found"] is True and card["type"] == "source"
+    assert card["name"].startswith("ISPRA —")
+    assert card["license"] == "cc-by-4.0"
+    assert card["license_status"] == "declared"
+    assert card["portal_url"] == "https://www.dati.gov.it"
+    assert card["verdict"] == "STABLE"
+    assert card["freshness_hours"] == 2.5
+    assert card["usage"]["n_datasets"] == 1
+
+
+@pytest.mark.contract
+def test_find_source_by_human_name():
+    """La ricerca source usa anche il nome ACB, non solo lo slug."""
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+
+    content = context_tools.find(query="Istituto Superiore Protezione Ricerca", type="source")[
+        "content"
+    ]
+
+    assert content["returned"] >= 1
+    assert content["results"][0]["slug"] == "ispra"
+    assert content["results"][0]["name"].startswith("ISPRA —")
+
+
+@pytest.mark.contract
+def test_explore_dataset_published_years_and_orphan_marts():
+    """published_years da partitions; mart orfano dal fallback topic_index.marts."""
+    fake = FakeHttpClient()
+    idx = json.loads(json.dumps(SAMPLE_INDEX))
+    orphan = {
+        "slug": "mit_incidentalita_mensile",
+        "name": "Incidentalita Mensile",
+        "source_id": "mit",
+        "registry_source": "appalti-pubblici",
+        "domain": None,
+        "category": "trasporti",
+        "location": {
+            "type": "gcs",
+            "path": "gs://dataciviclab-clean/mit_incidentalita_mensile/*/f.parquet",
+            "multi_file": True,
+        },
+        "partitions": {"2024": 100, "2025": 200},
+        "mart_refs": [],
+    }
+    idx["datasets"]["mit"] = [orphan]
+    idx["by_slug"]["mit_incidentalita_mensile"] = {
+        "name": "Incidentalita Mensile",
+        "source_id": "mit",
+        "registry_source": "appalti-pubblici",
+        "domain": None,
+        "category": "trasporti",
+    }
+    idx["marts"]["mit_incidentalita_mensile__mart_mensile"] = {
+        "dataset": "mit_incidentalita_mensile",
+        "layout": "year",
+        "location": {"type": "gcs", "path": "gs://dataciviclab-mart/x.parquet"},
+    }
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(idx))
+    _use_fake(fake)
+
+    card = context_tools.explore(ref="mit_incidentalita_mensile")["content"]
+
+    assert card["found"] is True
+    assert card["published_years"] == [2024, 2025]
+    assert card["marts"] == ["mit_incidentalita_mensile__mart_mensile"]
+
+
+@pytest.mark.contract
+def test_find_mart_by_slug_and_dataset_marts():
+    """I mart sono ricercabili (type=mart) e il dataset espone i mart."""
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+
+    mart = context_tools.find(query="ispra_ru_base__mart_comuni", type="mart")["content"]
+    assert mart["results"] and mart["results"][0]["type"] == "mart"
+    assert mart["results"][0]["slug"] == "ispra_ru_base__mart_comuni"
+    assert mart["results"][0]["dataset"] == "ispra_ru_base"
+
+    ds = context_tools.find(query="rifiuti urbani", type="dataset")["content"]
+    first = next(r for r in ds["results"] if r["slug"] == "ispra_ru_base")
+    assert first["marts"] == ["ispra_ru_base__mart_comuni"]
 
 
 @pytest.mark.contract
@@ -345,6 +455,32 @@ def test_explore_mart_describes_parquet_when_registry_empty(monkeypatch):
     assert content["gcs_path"] == "gs://dataciviclab-mart/eurostat/x/mart_expenditure.parquet"
     assert "gs_path" not in content
     assert 'layer="mart"' in content["query_hint"]
+
+
+@pytest.mark.regression
+def test_explore_unknown_mart_keeps_note_when_schema_is_available(monkeypatch):
+    """Il note 'non è nei mart noti' non va cancellato dal DESCRIBE riuscito."""
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+    monkeypatch.setattr(
+        "dcl_mcp.gcs.resolver.resolve",
+        lambda topic, slug, layer="clean": {
+            "read_paths": ["gs://dataciviclab-mart/x.parquet"],
+            "gs_path": "gs://dataciviclab-mart/x.parquet",
+            "name": "x",
+        },
+    )
+    monkeypatch.setattr(
+        "dcl_mcp.gcs.resolver.describe_parquet_columns",
+        lambda paths: [{"name": "anno", "type": "INTEGER"}],
+    )
+
+    content = context_tools.explore(ref="ispra_ru_base__mart_fantasma")["content"]
+
+    assert content["type"] == "mart"
+    assert content["columns"] == [{"name": "anno", "type": "INTEGER"}]
+    assert "non è nei mart noti" in content["note"]
 
 
 @pytest.mark.contract

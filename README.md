@@ -10,7 +10,7 @@ Un solo server, nome `dataciviclab`, 12 tool.
 | Puoi… | Con | Cosa ottieni |
 |---|---|---|
 | capire com'è organizzato il Lab | `session_bootstrap`, `lab_map` | domini, repo, fonti, stato recente |
-| trovare un dataset o un'analisi | `find`, `explore` | slug, anni, colonne, marts, dove sta il parquet |
+| trovare un dataset, un'analisi o un mart | `find`, `explore` | slug, anni pubblicati, colonne, marts, fonte/licenza, dove sta il parquet |
 | leggere i dati pubblicati | `gcs_query` | SELECT su clean e mart, read-only (max 500 righe) |
 | capire se due dataset si possono unire | `join_suggestions` | coppie di colonne, overlap anni, mismatch di tipo |
 | vedere cosa è aperto | `workspace_triage`, `find(include_github=true)` | PR, issue, discussioni del tema |
@@ -44,9 +44,12 @@ explore("irpef_comunale")     # controlla colonne e periodo
 gcs_query(slug="irpef_comunale", sql="SELECT count(*) FROM _data")
 ```
 
-`clean_rows` nella card è il conteggio dell'ultimo snapshot pubblicato, **non
-la serie completa**: per un numero citabile usa sempre `count(*)` via
-`gcs_query`.
+`clean_rows` nella card è la somma delle righe clean delle partizioni
+pubblicate (`partitions`, schema v8) — o l'ultimo snapshot quando il registry
+non ha partizioni. **Non è garantito sia la serie completa**: per un numero
+citabile usa sempre `count(*)` via `gcs_query`. `explore` espone anche
+`published_years`, gli anni realmente presenti nelle partizioni (utile per i
+dataset con path glob, dove `snapshot_year` è `null`).
 
 ### 3. Voglio partecipare
 
@@ -89,6 +92,7 @@ Per altri client che usano il formato `mcpServers`, l'entry è
 | `GITHUB_TOKEN` (o `GITHUB_PERSONAL_ACCESS_TOKEN` / `GH_TOKEN`) | Discussions e `find(include_github=true)` — GraphQL richiede auth anche in lettura | sì, per discussions/write |
 | `DCL_MCP_ENV_FILE` | Path a un file `.env` (fallback: `.env` cercato verso l'alto dal cwd) | no |
 | `ACB_REPO` / `ACB_BRANCH` | Sorgente artefatti contesto (default: ACB, branch `context`) | no |
+| `DCL_MCP_SEARCH_LOG` | Path JSONL del log locale delle chiamate (`find`/`explore`/`lab_map`/`gcs_query`); spento se assente | no |
 
 ## Riferimento tool
 
@@ -96,8 +100,8 @@ Per altri client che usano il formato `mcpServers`, l'entry è
 |---|---|---|
 | **Context** | `session_bootstrap` | Orientamento rapido (markdown) |
 | | `lab_map(domain=, view=)` | Domini → repo → fonti; `view="datasets"` elenca i dataset con anni, freschezza e accessibilità GCS |
-| | `find(query, type=, domain=, include_github=)` | Ricerca ranked cross-entity, con `total_catalog` e `returned` |
-| | `explore(ref)` | Deep-dive di dataset/repo/domain/source/analysis |
+| | `find(query, type=, domain=, include_github=)` | Ricerca ranked cross-entity (`dataset|repo|domain|source|analysis|mart`), con `total_catalog` e `returned`; `domain` validato |
+| | `explore(ref)` | Deep-dive di dataset/repo/domain/source/mart/analysis; fonti con licenza/portale/freschezza, dataset con `published_years` e mart (orfani inclusi) |
 | | `join_suggestions(slug, limit=, min_years=, include_names=)` | Dataset joinabili dai semantic_type: colonne, overlap anni, `type_mismatch` |
 | | `workspace_triage(section=, detail=)` | Stato Lab: radar, PR, issue, discussioni; `registry` compatto, `detail=true` per i run per dataset |
 | **Discussions** | `github_list_discussions(query=, category_name=)` | Elenca o cerca full-text/categoria |
