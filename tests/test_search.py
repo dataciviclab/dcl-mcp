@@ -249,6 +249,24 @@ def test_explore_resolves_mart_slug(sample_index):
     assert "non è nei mart noti" in unknown["note"]
 
 
+def test_explore_mart_table_falls_back_to_slug_suffix(sample_index):
+    """Artifact v8 senza `table`: lo stesso fallback di find (suffisso dopo `__`)."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["marts"]["ispra_ru_base__mart_comuni"].pop("table", None)
+    card = explore_ref(index, "ispra_ru_base__mart_comuni")
+    assert card["found"] is True
+    assert card["type"] == "mart"
+    assert card["table"] == "mart_comuni"
+    assert card["primary_key"] == ["anno", "codice_istat"]
+
+    # Se l'artifact lo dichiara, il valore del produttore vince sul fallback.
+    index["marts"]["ispra_ru_base__mart_comuni"]["table"] = "tabella_custom"
+    card = explore_ref(index, "ispra_ru_base__mart_comuni")
+    assert card["table"] == "tabella_custom"
+
+
 def test_search_analysis_domain_filter_and_parent(sample_index):
     """Il filtro domain= deve valere anche per le analysis (audit giro 3)."""
     # analysis "rifiuti-urbani" collegata a ispra_ru_base → territorio-ambiente

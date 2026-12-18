@@ -1394,8 +1394,11 @@ def explore_ref(topic_index: dict[str, Any], ref: str) -> dict[str, Any]:
                     }
                 )
                 mart_meta = mart_entries.get(ref) or {}
-                if mart_meta.get("table"):
-                    result["table"] = str(mart_meta["table"])
+                table = mart_meta.get("table") or (
+                    ref.split("__", 1)[1] if "__" in ref else ""
+                )
+                if table:
+                    result["table"] = str(table)
                 if mart_meta.get("layout"):
                     result["layout"] = mart_meta["layout"]
                 if mart_meta.get("primary_key"):
