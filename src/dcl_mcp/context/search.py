@@ -137,9 +137,6 @@ _ALIASES: dict[str, tuple[str, ...]] = {
 # Tipi di entità ricercabili: unica fonte per search_index e per la
 # validazione di find(type=). I plurali e "theme" sono alias storici.
 ENTITY_TYPES: tuple[str, ...] = ("dataset", "repo", "domain", "source", "analysis", "mart")
-# Quanti figli elencare nelle card di explore (repo/domain/source). Unica
-# fonte: anche la diagnostica di discovery legge questo valore.
-CHILD_LIST_LIMIT = 50
 _TYPE_ALIASES = {
     "datasets": "dataset",
     "repos": "repo",
@@ -1071,9 +1068,9 @@ def explore_ref(topic_index: dict[str, Any], ref: str) -> dict[str, Any]:
     def _list_block(slugs: list[str]) -> dict[str, Any]:
         """Lista con taglio dichiarato: prima 50 su 169 sembravano 50 in tutto."""
         return {
-            "datasets": slugs[:CHILD_LIST_LIMIT],
+            "datasets": slugs[:50],
             "datasets_total": len(slugs),
-            "truncated": len(slugs) > CHILD_LIST_LIMIT,
+            "truncated": len(slugs) > 50,
         }
 
     def _n_with_gcs(slugs: list[str]) -> int:

@@ -18,10 +18,6 @@ Storia completa: `git log`.
   (`dataset__table`); i risultati dataset includono `marts` (slug). Nella
   ricerca generica i mart compaiono solo per query che nominano un
   riferimento mart (`mart` o `__`).
-- Diagnostica discovery: `dcl_mcp.context.eval` (puro) +
-  `scripts/diagnose_discovery.py` + eval set in `tests/data/find_eval.jsonl`
-  (109 casi, dalla diagnostica 2026-11); test in `tests/test_discovery_eval.py`.
-
 ### Fixed
 
 - `find(domain=...)` valida il dominio come `lab_map` (`ok:false` +
