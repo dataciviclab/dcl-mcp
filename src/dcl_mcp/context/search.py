@@ -800,11 +800,10 @@ def search_index(
                 (mart_meta.get("description"), "text"),
                 (parent.get("name"), "tag"),
             ]
-            grain = mart_meta.get("grain")
-            if isinstance(grain, (list, tuple)):
-                fields.append((" ".join(str(g) for g in grain), "tag"))
-            elif isinstance(grain, str):
-                fields.append((grain, "tag"))
+            # `primary_key` (grano) non entra nello scoring: colonne come
+            # `anno`/`regione` sono frequentissime e sposterebbero il ranking.
+            # Si mostra in explore/find; l'eventuale indicizzazione si misura
+            # con l'eval, prima no.
             score = _score_entity(scoring_query, fields, word_cache, idf)
             exact_slug = raw_query.strip() == mart_slug.lower()
             table_tokens = {part for part in str(table).lower().split("_") if part}
@@ -840,6 +839,11 @@ def search_index(
                     "gcs_available": bool((mart_meta.get("location") or {}).get("path")),
                     "score": score,
                     "matched": ["slug"] if exact_slug else _matched_fields(scoring_query, fields)[:4],
+                    **(
+                        {"primary_key": list(mart_meta["primary_key"])}
+                        if mart_meta.get("primary_key")
+                        else {}
+                    ),
                 }
             )
 
@@ -1389,6 +1393,16 @@ def explore_ref(topic_index: dict[str, Any], ref: str) -> dict[str, Any]:
                         "found": True,
                     }
                 )
+                mart_meta = mart_entries.get(ref) or {}
+                table = mart_meta.get("table") or (
+                    ref.split("__", 1)[1] if "__" in ref else ""
+                )
+                if table:
+                    result["table"] = str(table)
+                if mart_meta.get("layout"):
+                    result["layout"] = mart_meta["layout"]
+                if mart_meta.get("primary_key"):
+                    result["primary_key"] = list(mart_meta["primary_key"])
                 if ref not in known_marts:
                     result["note"] = (
                         f"'{ref}' non è nei mart noti di '{ds_part}' {known_marts} "

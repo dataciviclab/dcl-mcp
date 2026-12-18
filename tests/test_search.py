@@ -236,13 +236,35 @@ def test_explore_resolves_mart_slug(sample_index):
     assert known["found"] is True
     assert known["type"] == "mart"
     assert known["dataset"] == "ispra_ru_base"
+    assert known["table"] == "mart_comuni"
+    assert known["layout"] == "year"
+    assert known["primary_key"] == ["anno", "codice_istat"]
     assert "marts_query_hint" not in known
     assert "note" not in known
 
     unknown = explore_ref(sample_index, "ispra_ru_base__mart_fantasma")
     assert unknown["found"] is True
     assert unknown["type"] == "mart"
+    assert "primary_key" not in unknown
     assert "non è nei mart noti" in unknown["note"]
+
+
+def test_explore_mart_table_falls_back_to_slug_suffix(sample_index):
+    """Artifact v8 senza `table`: lo stesso fallback di find (suffisso dopo `__`)."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["marts"]["ispra_ru_base__mart_comuni"].pop("table", None)
+    card = explore_ref(index, "ispra_ru_base__mart_comuni")
+    assert card["found"] is True
+    assert card["type"] == "mart"
+    assert card["table"] == "mart_comuni"
+    assert card["primary_key"] == ["anno", "codice_istat"]
+
+    # Se l'artifact lo dichiara, il valore del produttore vince sul fallback.
+    index["marts"]["ispra_ru_base__mart_comuni"]["table"] = "tabella_custom"
+    card = explore_ref(index, "ispra_ru_base__mart_comuni")
+    assert card["table"] == "tabella_custom"
 
 
 def test_search_analysis_domain_filter_and_parent(sample_index):
@@ -303,6 +325,10 @@ def test_search_mart_entity_and_generic_query(sample_index):
     assert marts and marts[0]["type"] == "mart"
     assert marts[0]["slug"] == "ispra_ru_base__mart_comuni"
     assert marts[0]["dataset"] == "ispra_ru_base"
+    assert marts[0]["primary_key"] == ["anno", "codice_istat"]
+    # primary_key non entra (ancora) nello scoring: una colonna del grano non
+    # rende il mart un match testuale
+    assert search_index(sample_index, "codice_istat", entity_type="mart") == []
     # una query generica non inonda con i mart (solo dataset/repo/analysis)
     generic = search_index(sample_index, "rifiuti")
     assert all(r["type"] != "mart" for r in generic)

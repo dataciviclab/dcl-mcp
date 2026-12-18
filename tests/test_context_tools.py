@@ -407,6 +407,7 @@ def test_find_mart_by_slug_and_dataset_marts():
     assert mart["results"] and mart["results"][0]["type"] == "mart"
     assert mart["results"][0]["slug"] == "ispra_ru_base__mart_comuni"
     assert mart["results"][0]["dataset"] == "ispra_ru_base"
+    assert mart["results"][0]["primary_key"] == ["anno", "codice_istat"]
 
     ds = context_tools.find(query="rifiuti urbani", type="dataset")["content"]
     first = next(r for r in ds["results"] if r["slug"] == "ispra_ru_base")
@@ -514,6 +515,7 @@ def test_explore_mart_describes_parquet_when_registry_empty(monkeypatch):
 
     assert content["type"] == "mart"
     assert [c["name"] for c in content["columns"]] == ["pil", "export"]
+    assert content["primary_key"] == ["anno", "codice_istat"]
     assert "note" not in content
     # gcs_path e query_hint devono puntare al mart, non al clean parent
     assert content["gcs_path"] == "gs://dataciviclab-mart/eurostat/x/mart_expenditure.parquet"

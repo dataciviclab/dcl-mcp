@@ -5,6 +5,15 @@ Storia completa: `git log`.
 
 ## [Unreleased]
 
+### Added — metadati mart (2026-12-18)
+
+- `explore(mart)` e `find(type="mart")` espongono `primary_key` (il grano
+  dichiarato nel registry, quando presente) e `table`/`layout`;
+  `primary_key` non entra nello scoring (colonne frequenti come `anno`/
+  `regione` falserebbero il ranking) e non è indicizzato.
+- `find(type="mart")` legge `table` da `topic_index.marts` quando
+  disponibile; rimosso il vecchio riferimento a `grain` (campo inesistente).
+
 ### Added — parità con ACB (2026-12-18)
 
 - `explore(source)` espone i metadati ACB della fonte (`name`, portale,
