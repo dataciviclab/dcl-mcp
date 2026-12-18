@@ -33,6 +33,21 @@ Storia completa: `git log`.
 - Docs: `clean_rows` (somma partizioni v8), raw → CLI `toolkit` (non più
   MCP toolkit), `DCL_MCP_SEARCH_LOG` documentato.
 
+### Changed — ricerca (issue #15)
+
+- `find` abbassa la penalizzazione della copertura parziale (`coverage²` invece di
+  `coverage³`) e separa il peso delle colonne (`column`) dal testo della
+  description: le frasi naturali con qualche parola accessoria non finiscono
+  più a zero (eval 109 casi: hit@10 0.906→0.917, MRR 0.640→0.656, zero 4.2%→2.1%,
+  noise 0).
+- I nomi dei mart (`mart_refs`) entrano tra i campi ricercabili del dataset
+  padre (peso `mart`); alias documentati `abitativo→abitazioni` e
+  `speso/spendono→spese/uscite`.
+- `find` aggiunge un hint quando la query contiene token assenti dal catalogo
+  (es. un nome di luogo: `Roma`), indicando di riprovare senza il luogo e
+  filtrare con `gcs_query`; hint di ambiguità per `CIG` (Cassa Integrazione vs
+  Codice Identificativo Gara) e `CUP`.
+
 ### Changed — ricerca
 
 - `find` somma le componenti di punteggio invece di prendere il massimo: un

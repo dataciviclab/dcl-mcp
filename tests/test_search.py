@@ -213,6 +213,23 @@ def test_explore_not_found_no_match_has_hint(sample_index):
     assert "find(query=" in card["hint"]
 
 
+def test_unknown_query_tokens_ignores_numbers_and_includes_mart_metadata(sample_index):
+    import copy
+
+    from dcl_mcp.context.search import unknown_query_tokens
+
+    index = copy.deepcopy(sample_index)
+    index["marts"]["ispra_ru_base__mart_comuni"].update(
+        {
+            "table": "mart_granulare",
+            "primary_key": ["codiceraro"],
+            "description": "descr raraparola",
+        }
+    )
+    assert unknown_query_tokens(index, "rifiuti 1999") == []
+    assert unknown_query_tokens(index, "granulare codiceraro raraparola") == []
+
+
 def test_explore_resolves_mart_slug(sample_index):
     """Slug mart (dataset__table) collegati al dataset padre (audit giro 4)."""
     known = explore_ref(sample_index, "ispra_ru_base__mart_comuni")
@@ -292,6 +309,72 @@ def test_search_mart_entity_and_generic_query(sample_index):
     # un riferimento mart esplicito lo porta anche nel default
     explicit = search_index(sample_index, "ispra_ru_base__mart_comuni")
     assert explicit and explicit[0]["type"] == "mart"
+
+
+def test_agent_natural_query_sfitto_finds_dataset(sample_index):
+    """Query reale da agente: i token in più non devono azzerare il match."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["datasets"]["istat"] = [
+        {
+            "slug": "istat_abitazioni_censimento",
+            "name": "Istat Abitazioni Censimento",
+            "source_id": "istat_sdmx",
+            "registry_source": "dataset-incubator",
+            "category": "welfare-lavoro",
+            "tags": ["welfare-lavoro", "istat", "housing", "censimento", "sfitto", "abitazioni"],
+            "mart_refs": [
+                "istat_abitazioni_censimento__mart_comuni_sfitto",
+                "istat_abitazioni_censimento__mart_italia_serie",
+            ],
+            "location": {"path": "gs://dataciviclab-clean/istat/2026/f.parquet"},
+        }
+    ]
+    index["by_slug"]["istat_abitazioni_censimento"] = {
+        "name": "Istat Abitazioni Censimento",
+        "source_id": "istat_sdmx",
+        "registry_source": "dataset-incubator",
+        "domain": "welfare-lavoro",
+        "category": "welfare-lavoro",
+    }
+    index["marts"]["istat_abitazioni_censimento__mart_comuni_sfitto"] = {
+        "dataset": "istat_abitazioni_censimento",
+        "layout": "year",
+        "location": {"path": "gs://dataciviclab-mart/istat/mart_comuni_sfitto.parquet"},
+    }
+    # Catalogo abbastanza grande perché l'IDF non azzeri i match rari
+    index["datasets"]["vuoti"] = [
+        {
+            "slug": f"vuoto_{i}",
+            "name": f"Dataset vuoto {i}",
+            "source_id": "vuoti",
+            "registry_source": "vuoti",
+            "description": "Nessun dato",
+        }
+        for i in range(30)
+    ]
+
+    for query in (
+        "tasso di sfitto abitativo nei comuni",
+        "tasso sfitto",
+        "sfitto comuni",
+    ):
+        results = search_index(index, query, entity_type="dataset")
+        assert results, f"zero risultati per {query!r}"
+        assert results[0]["slug"] == "istat_abitazioni_censimento"
+        entry = index["datasets"]["istat"][0]
+        from dcl_mcp.context.search import dataset_matched_fields
+
+        assert "mart" in dataset_matched_fields(entry, query)
+
+
+def test_agent_spending_query_alias(sample_index):
+    """'speso/spendono' devono incontrare spese/uscite (alias documentato)."""
+    from dcl_mcp.context.search import _query_forms, _word_forms
+
+    assert _query_forms("speso") & _word_forms("uscite")
+    assert _query_forms("spendono") & _word_forms("spese")
 
 
 def test_search_mart_domain_filter(sample_index):

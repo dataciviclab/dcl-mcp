@@ -18,12 +18,14 @@ from dcl_mcp.app import GITHUB_TOKEN_MISSING, get_http, github_token, mcp
 from dcl_mcp.context import fetch as ctx_fetch
 from dcl_mcp.context.search import (
     ENTITY_TYPES,
+    _tokenize_query,
     dataset_listing,
     dataset_matched_fields,
     explore_ref,
     lab_map_summary,
     normalize_entity_type,
     search_index,
+    unknown_query_tokens,
 )
 from dcl_mcp.discussions.client import search_org_discussions
 from dcl_mcp.guards import guard_ok
@@ -315,17 +317,42 @@ def find(
                 update = signals.get(str(item.get("slug")))
                 if update:
                     item.update(update)
+        payload_hint: str | None = None
         if not results:
             payload_hint = (
-                "Nessun match sopra la soglia. Prova un acronimo del Lab "
-                "(CIG, CUP, NASpI, PNRR), un termine del catalogo "
-                "(es. 'bandi di gara', 'rifiuti urbani'), oppure — per un "
-                "comune o un territorio — un dataset geografico via explore o "
-                "gcs_query sulle colonne `comune`/`codice_istat`: la ricerca "
-                "testuale non indicizza i nomi dei luoghi."
+                "Nessun match sopra la soglia. Prova un termine del catalogo "
+                "(es. 'bandi di gara', 'rifiuti urbani'), un acronimo (CIG, "
+                "CUP, PNRR) o `type=\"mart\"` per cercare solo i mart. Se la "
+                "domanda contiene parole accessorie o un nome di luogo, "
+                "prova senza (es. 'spesa comuni' invece di 'spesa del comune "
+                "di Roma'): la ricerca testuale non indicizza i nomi dei "
+                "luoghi; per un territorio usa poi `gcs_query` sulle colonne "
+                "`comune`/`codice_istat`."
             )
         else:
-            payload_hint = None
+            hint_tokens = _tokenize_query(query)
+            missing_tokens = unknown_query_tokens(data, query)
+            if len(hint_tokens) == 1 and hint_tokens[0] == "cig":
+                payload_hint = (
+                    "CIG è ambiguo: può essere Cassa Integrazione Guadagni "
+                    "(inps_cig) o Codice Identificativo Gara (dataset anac_*). "
+                    "Aggiungi contesto (es. 'cig appalti' o 'cig inps') o "
+                    "filtra con source/domain."
+                )
+            elif len(hint_tokens) == 1 and hint_tokens[0] == "cup":
+                payload_hint = (
+                    "CUP è il Codice Unico di Progetto: se cerchi altro "
+                    "contesto, aggiungi termini (es. 'cup pnrr' o 'cup opencup')."
+                )
+            elif missing_tokens:
+                payload_hint = (
+                    "Token non presenti nel catalogo: "
+                    + ", ".join(f"'{t}'" for t in missing_tokens[:5])
+                    + ". Se sono parole accessorie o nomi di luoghi, prova la "
+                    "query senza (la ricerca testuale non indicizza i nomi dei "
+                    "luoghi) e filtra il territorio con `gcs_query` sulle "
+                    "colonne `comune`/`codice_istat`."
+                )
         payload: dict[str, Any] = {
             "query": query,
             "total_catalog": len(matched),

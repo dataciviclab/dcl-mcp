@@ -94,7 +94,7 @@ _STOPWORDS = frozenset(
 )
 
 # Field weights for the token tier (all tokens matched across the entity).
-_FIELD_TOKEN_WEIGHTS = {"slug": 50, "name": 55, "text": 35, "tag": 28}
+_FIELD_TOKEN_WEIGHTS = {"slug": 50, "name": 55, "text": 35, "tag": 28, "mart": 45, "column": 22}
 # Tier weights for exact whole-query and substring matches.
 _EXACT_WEIGHTS = {"slug": 100, "name": 80, "text": 40, "tag": 30}
 _SUBSTR_WEIGHTS = {"slug": 80, "name": 60, "text": 30, "tag": 25}
@@ -125,6 +125,15 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "lavoratori": ("lavoro", "dipendenti"),
     "occupati": ("occupazione",),
     "disoccupati": ("disoccupazione",),
+    "abitativo": ("abitazioni", "abitazione"),
+    "abitativa": ("abitazioni", "abitazione"),
+    "abitativi": ("abitazioni", "abitazione"),
+    "abitative": ("abitazioni", "abitazione"),
+    "speso": ("spese", "uscite"),
+    "spesi": ("spese", "uscite"),
+    "spende": ("spese", "uscite"),
+    "spendono": ("spese", "uscite"),
+    "spendere": ("spese", "uscite"),
     "stipendi": ("retribuzioni", "salari"),
     "salari": ("retribuzioni",),
     "sanita": ("sanitario", "ssn"),
@@ -375,10 +384,14 @@ def _score_entity(
             coverage = matched / len(tokens)
             base = max(_FIELD_TOKEN_WEIGHTS.get(kind, 18) for kind in kinds)
             # Peso medio su TUTTI i token (non solo quelli trovati): un match
-            # parziale non deve valere quanto uno completo. Esponente 3:
-            # 2/3 → ~0,20 del pieno.
+            # parziale non deve valere quanto uno completo. Esponente 2:
+            # con 3 (audit 2026-11) una frase naturale con 1-2 parole in più
+            # finiva sotto MIN_SCORE (es. "tasso di sfitto abitativo nei
+            # comuni" → 0); con 2 la copertura conta ancora e il rumore resta
+            # sotto controllo (eval set: hit@10/MRR invariati, noise 0,
+            # zero-result 4,2% → 2,1%).
             avg_idf = weight_sum / len(tokens)
-            token_score = base * (coverage**3) * avg_idf
+            token_score = base * (coverage**2) * avg_idf
             if matched == len(tokens) and len(tokens) > 1:
                 # copertura piena su più token: premia la coerenza (non su una
                 # query di un solo token, dove il bonus appiattisce tutto)
@@ -479,7 +492,11 @@ def dataset_fields(ds: dict[str, Any]) -> list[tuple[str | None, str]]:
         (ds.get("registry_source"), "tag"),
         (ds.get("description"), "text"),
         (" ".join(ds.get("tags") or []), "tag"),
-        (col_text, "text"),
+        # I nomi dei mart sono conoscenza del dataset padre: lo rendono
+        # trovabile quando il concetto vive nel nome del mart (es. sfitto in
+        # mart_comuni_sfitto) e non nella description del clean.
+        (" ".join(ds.get("mart_refs") or []), "mart"),
+        (col_text, "column"),
         (col_sem, "tag"),
     ]
 
@@ -487,6 +504,87 @@ def dataset_fields(ds: dict[str, Any]) -> list[tuple[str | None, str]]:
 def dataset_matched_fields(entry: dict[str, Any], query: str) -> list[str]:
     """Quali campi hanno fatto match, per rendere il risultato spiegabile."""
     return _matched_fields(query, dataset_fields(entry))[:4]
+
+
+_VOCAB_CACHE: dict[tuple[int, str | None], set[str]] = {}
+
+
+def _index_vocabulary(topic_index: dict[str, Any]) -> set[str]:
+    """Parole (e forme) presenti negli enti del catalogo, cache per artifact."""
+    key = (id(topic_index), str(topic_index.get("generated_at")))
+    cached = _VOCAB_CACHE.get(key)
+    if cached is not None:
+        return cached
+    vocab: set[str] = set()
+
+    def _add(value: Any) -> None:
+        if not value:
+            return
+        for word in _field_words(str(value)):
+            vocab.add(word)
+            vocab.update(_word_forms(word))
+
+    for ds in flatten_datasets(topic_index.get("datasets") or {}):
+        for value, _kind in dataset_fields(ds):
+            _add(value)
+    for slug, mart in (topic_index.get("marts") or {}).items():
+        _add(slug)
+        if isinstance(mart, dict):
+            _add(mart.get("table"))
+            _add(mart.get("name"))
+            _add(mart.get("description"))
+            for column in mart.get("primary_key") or []:
+                _add(column)
+    for repo, card in (topic_index.get("repos") or {}).items():
+        _add(repo)
+        if isinstance(card, dict):
+            _add(card.get("description"))
+            _add(card.get("role"))
+            _add(card.get("domain"))
+    for dom in topic_index.get("domains") or topic_index.get("explorer_themes") or []:
+        if isinstance(dom, dict):
+            _add(dom.get("slug"))
+            _add(dom.get("name"))
+            _add(dom.get("description"))
+    for analysis in topic_index.get("analyses") or []:
+        if isinstance(analysis, dict):
+            _add(analysis.get("slug"))
+            _add(analysis.get("name"))
+            _add(analysis.get("description"))
+            _add(analysis.get("source"))
+    for sid, card in (topic_index.get("sources") or {}).items():
+        _add(sid)
+        if isinstance(card, dict):
+            _add(card.get("name"))
+    if len(_VOCAB_CACHE) >= 4:
+        _VOCAB_CACHE.clear()
+    _VOCAB_CACHE[key] = vocab
+    return vocab
+
+
+def unknown_query_tokens(topic_index: dict[str, Any], query: str) -> list[str]:
+    """Token della query che non compaiono in nessun ente del catalogo.
+
+    Serve a distinguere un assenza di contenuto da una parola accessoria o un
+    nome di luogo (es. ``Roma``): il suggerimento può dire cosa togliere.
+    """
+    tokens = _tokenize_query(query)
+    if not tokens:
+        return []
+    vocab = _index_vocabulary(topic_index)
+    missing: list[str] = []
+    for token in tokens:
+        # Anni e numeri sono filtri (periodo, importi, ecc.), non vocabolario:
+        # non sono "token assenti dal catalogo" da suggerire di togliere.
+        if token.isdigit():
+            continue
+        forms = _query_forms(token)
+        if forms & vocab or token in vocab:
+            continue
+        if len(token) >= 3 and any(word.startswith(token) for word in vocab):
+            continue
+        missing.append(token)
+    return missing
 
 
 def _dataset_decision_fields(
@@ -655,10 +753,11 @@ def search_index(
                     (ds.get("registry_source"), "tag"),
                     (ds.get("description"), "text"),
                     (" ".join(ds.get("tags") or []), "tag"),
+                    (" ".join(ds.get("mart_refs") or []), "mart"),
                     # Column schema already lives in the artifact — names +
                     # descriptions as discovery text, semantic_type as a
                     # structured tag ("cig_code" → query "cig").
-                    (col_text, "text"),
+                    (col_text, "column"),
                     (col_sem, "tag"),
                 ],
                 word_cache,
