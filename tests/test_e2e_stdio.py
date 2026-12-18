@@ -216,3 +216,50 @@ def test_mcp_stdio_mart_path():
     """Ramo mart (registry del producer + layer=mart) via protocollo."""
     report = asyncio.run(asyncio.wait_for(_check_mart(), timeout=180))
     print(json.dumps(report, ensure_ascii=False))
+
+
+async def _check_agent_discovery() -> dict[str, Any]:
+    """Query realistiche scritte da un agente, passando dal protocollo MCP."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    env = dict(os.environ)
+    if not Path(env.get("DCL_MCP_ENV_FILE", "")).is_file():
+        fallback = Path(__file__).resolve().parents[2] / ".env"
+        if fallback.is_file():
+            env["DCL_MCP_ENV_FILE"] = str(fallback)
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "dcl_mcp.server"], env=env)
+    out: dict[str, Any] = {}
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+
+            sfitto = (await _call(session, "find", {"query": "tasso di sfitto abitativo nei comuni"}))[
+                "content"
+            ]
+            assert sfitto["results"][0]["slug"] == "istat_abitazioni_censimento"
+            assert sfitto["results"][0].get("marts"), "la card/risultato deve esporre i mart"
+            out["sfitto"] = sfitto["results"][0]["slug"]
+
+            tasso = (await _call(session, "find", {"query": "tasso sfitto"}))["content"]
+            assert tasso["results"][0]["slug"] == "istat_abitazioni_censimento"
+            out["tasso_sfitto"] = tasso["results"][0]["slug"]
+
+            roma = (
+                await _call(session, "find", {"query": "quanto ha speso il comune di Roma nel 2024"})
+            )["content"]
+            assert roma["results"][0]["slug"] == "siope_uscite"
+            assert "roma" in roma.get("hint", "")
+            out["roma_hint"] = "roma" in roma.get("hint", "")
+
+            cig = (await _call(session, "find", {"query": "CIG"}))["content"]
+            assert "CIG è ambiguo" in cig.get("hint", "")
+            out["cig_hint"] = True
+    return out
+
+
+def test_mcp_stdio_agent_discovery_queries():
+    """Suite minima di domande reali da agente (rete, smoke)."""
+    report = asyncio.run(asyncio.wait_for(_check_agent_discovery(), timeout=180))
+    print(json.dumps(report, ensure_ascii=False))

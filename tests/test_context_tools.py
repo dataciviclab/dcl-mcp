@@ -342,6 +342,25 @@ def test_explore_dataset_published_years_and_orphan_marts():
 
 
 @pytest.mark.contract
+def test_find_ambiguous_cig_and_oov_hints():
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+
+    cig = context_tools.find(query="CIG")["content"]
+    assert cig["results"]
+    assert "CIG è ambiguo" in cig["hint"]
+    assert "inps_cig" in cig["hint"] and "anac_" in cig["hint"]
+
+    # token sconosciuto (luogo) su una query che ha comunque risultati:
+    # l'hint deve dire quale token non è nel catalogo
+    place = context_tools.find(query="rifiuti xyzluogo")["content"]
+    assert place["results"]
+    assert "xyzluogo" in place["hint"]
+    assert "comune" in place["hint"]
+
+
+@pytest.mark.contract
 def test_find_mart_only_tokens_do_not_flood():
     """Query formate solo da 'mart'/'__mart': nessun match, niente inondazione."""
     fake = FakeHttpClient()

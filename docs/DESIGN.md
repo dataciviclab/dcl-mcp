@@ -127,6 +127,21 @@ repo → domain → source → analysis.
   (per i glob `snapshot_year` è `null`). `lab_map(view="datasets")` aggiunge
   `latest_partition`.
 
+## Discovery da agente (issue #15, 2026-12-18)
+
+- Lo scoring parziale usa `coverage²` (non `coverage³`) e pesa le colonne
+  (`column`, 22) meno della description (`text`, 35): una frase naturale con
+  parole accessorie non viene azzerata da `MIN_SCORE`.
+- `mart_refs` è un campo ricercabile del dataset (peso `mart`), così
+  `sfitto`, `comuni`, `tasso` trovano il dataset padre del mart; alias curati
+  `abitativo→abitazioni`, `speso/spende/spendono/spesi→spese/uscite`.
+- Hint in `find`: token assenti dal catalogo (es. `roma`) → suggerisce di
+  togliere il luogo e filtrare con `gcs_query` su `comune`/`codice_istat`;
+  `CIG` e `CUP` da soli → hint di ambiguità (es. Cassa Integrazione vs Codice
+  Gara).
+- Suite smoke MCP (`test_mcp_stdio_agent_discovery_queries`) su query reali da
+  agente.
+
 ## `find`: totali e affidabilità
 
 - `find.total` = `total_catalog` + `total_external` (quest'ultimo solo con
