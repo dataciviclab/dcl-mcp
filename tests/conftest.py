@@ -122,7 +122,9 @@ SAMPLE_INDEX: dict[str, Any] = {
     "marts": {
         "ispra_ru_base__mart_comuni": {
             "dataset": "ispra_ru_base",
+            "table": "mart_comuni",
             "layout": "year",
+            "primary_key": ["anno", "codice_istat"],
             "location": {
                 "type": "gcs",
                 "path": "gs://dataciviclab-mart/rifiuti-urbani/ispra_ru_base/2024/mart_comuni.parquet",
