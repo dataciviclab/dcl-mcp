@@ -271,6 +271,199 @@ def test_explore_source_dedupes_slugs(sample_index):
     assert src["n_datasets"] == 1
 
 
+def test_explore_source_includes_acb_metadata(sample_index):
+    src = explore_ref(sample_index, "anac")
+    assert src["type"] == "source"
+    assert src["name"] == "ANAC — Open Data"
+    assert src["license_status"] == "mixed"
+    assert src["portal_url"].startswith("https://dati.anticorruzione.it")
+    assert src["freshness_hours"] == 17.0
+
+
+def test_search_mart_entity_and_generic_query(sample_index):
+    # type=mart esplicito trova per slug/table
+    marts = search_index(sample_index, "mart_comuni", entity_type="mart")
+    assert marts and marts[0]["type"] == "mart"
+    assert marts[0]["slug"] == "ispra_ru_base__mart_comuni"
+    assert marts[0]["dataset"] == "ispra_ru_base"
+    # una query generica non inonda con i mart (solo dataset/repo/analysis)
+    generic = search_index(sample_index, "rifiuti")
+    assert all(r["type"] != "mart" for r in generic)
+    # un riferimento mart esplicito lo porta anche nel default
+    explicit = search_index(sample_index, "ispra_ru_base__mart_comuni")
+    assert explicit and explicit[0]["type"] == "mart"
+
+
+def test_search_mart_domain_filter(sample_index):
+    assert search_index(
+        sample_index, "mart_comuni", entity_type="mart", domain="territorio-ambiente"
+    )
+    assert (
+        search_index(sample_index, "mart_comuni", entity_type="mart", domain="finanza-pubblica")
+        == []
+    )
+
+
+def test_mart_generic_query_does_not_rank_all_marts_equal(sample_index):
+    """Regressione review: il token generico 'mart' non deve inondare/dominare."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["datasets"]["mit"] = [
+        {
+            "slug": "mit_incidentalita_mensile",
+            "name": "Incidentalita Mensile",
+            "source_id": "mit",
+            "registry_source": "appalti-pubblici",
+            "category": "trasporti",
+            "description": "Incidenti stradali mensili",
+            "mart_refs": ["mit_incidentalita_mensile__mart_mensile"],
+            "location": {"path": "gs://dataciviclab-clean/mit/2024/f.parquet"},
+        }
+    ]
+    index["by_slug"]["mit_incidentalita_mensile"] = {
+        "name": "Incidentalita Mensile",
+        "source_id": "mit",
+        "registry_source": "appalti-pubblici",
+        "domain": None,
+        "category": "trasporti",
+    }
+    for i in range(5):
+        index["marts"][f"altro_{i}__mart_prova"] = {
+            "dataset": f"altro_{i}",
+            "layout": "flat",
+            "location": {"path": f"gs://dataciviclab-mart/altro_{i}/mart_prova.parquet"},
+        }
+    index["marts"]["mit_incidentalita_mensile__mart_mensile"] = {
+        "dataset": "mit_incidentalita_mensile",
+        "layout": "year",
+        "location": {"path": "gs://dataciviclab-mart/mit/mart_mensile.parquet"},
+    }
+    # Catalogo abbastanza grande perché l'IDF non azzeri il dataset pertinente
+    index["datasets"]["vuoti"] = [
+        {
+            "slug": f"vuoto_{i}",
+            "name": f"Dataset vuoto {i}",
+            "source_id": "vuoti",
+            "registry_source": "vuoti",
+            "description": "Nessun dato",
+        }
+        for i in range(30)
+    ]
+
+    results = search_index(index, "mart mensile", limit=10)
+
+    assert results[0]["type"] == "mart"
+    assert results[0]["slug"] == "mit_incidentalita_mensile__mart_mensile"
+    # i dataset pertinenti restano nella prima pagina
+    assert "mit_incidentalita_mensile" in [r["slug"] for r in results if r["type"] == "dataset"]
+    # gli altri mart non hanno tutti lo stesso punteggio massimo
+    other_scores = {
+        r["score"] for r in results if r["type"] == "mart" and r["slug"] != results[0]["slug"]
+    }
+    assert not other_scores or max(other_scores) < results[0]["score"]
+
+
+def test_mart_only_generic_tokens_do_not_inflate(sample_index):
+    """Query formate solo da 'mart' / '__mart': nessuna inondazione di mart."""
+    assert search_index(sample_index, "mart", entity_type="mart") == []
+    assert search_index(sample_index, "__mart", entity_type="mart") == []
+    assert all(r["type"] != "mart" for r in search_index(sample_index, "__mart"))
+
+
+def test_mart_gcs_available_uses_only_mart_location(sample_index):
+    """Un mart senza location non eredita la disponibilità dal dataset padre."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["marts"]["ispra_ru_base__mart_comuni"].pop("location")
+    result = search_index(index, "mart_comuni", entity_type="mart")[0]
+    assert result["gcs_available"] is False
+
+
+def test_explore_mart_typed_prefix(sample_index):
+    card = explore_ref(sample_index, "mart:ispra_ru_base__mart_comuni")
+    assert card["found"] is True
+    assert card["type"] == "mart"
+    assert card["slug"] == "ispra_ru_base__mart_comuni"
+
+
+def test_mart_exact_slug_wins_over_parent_and_siblings(sample_index):
+    """Lo slug esatto di un mart è il primo risultato (generico e type=mart)."""
+    slug = "ispra_ru_base__mart_comuni"
+    generic = search_index(sample_index, slug)
+    assert generic[0]["type"] == "mart" and generic[0]["slug"] == slug
+    assert generic[0]["score"] == 1000
+    # il dataset padre resta presente, non viene cancellato
+    assert any(r["type"] == "dataset" and r["slug"] == "ispra_ru_base" for r in generic)
+
+    typed = search_index(sample_index, slug, entity_type="mart")
+    assert typed[0]["slug"] == slug
+    # con type=dataset il mart non deve comparire
+    only_ds = search_index(sample_index, slug, entity_type="dataset")
+    assert all(r["type"] == "dataset" for r in only_ds)
+
+
+def test_mart_exact_slug_with_ambiguous_siblings(sample_index):
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["datasets"]["iter"] = [
+        {
+            "slug": "iter_costituzionale",
+            "name": "Iter Costituzionale",
+            "source_id": "iter",
+            "registry_source": "open-politica",
+            "location": {"path": "gs://dataciviclab-clean/iter/f.parquet"},
+        }
+    ]
+    index["by_slug"]["iter_costituzionale"] = {
+        "name": "Iter Costituzionale",
+        "source_id": "iter",
+        "registry_source": "open-politica",
+        "domain": "politica",
+        "category": "politica",
+    }
+    for table in ("mart_iter_ddl", "mart_ddl_per_stato"):
+        index["marts"][f"iter_costituzionale__{table}"] = {
+            "dataset": "iter_costituzionale",
+            "layout": "year",
+            "location": {"path": f"gs://dataciviclab-mart/iter/{table}.parquet"},
+        }
+    target = "iter_costituzionale__mart_iter_ddl"
+    typed = search_index(index, target, entity_type="mart")
+    assert typed[0]["slug"] == target
+    generic = search_index(index, target)
+    assert generic[0]["slug"] == target and generic[0]["type"] == "mart"
+
+
+def test_mart_exact_slug_respects_domain_filter(sample_index):
+    slug = "ispra_ru_base__mart_comuni"
+    # il padre è in territorio-ambiente: con un altro dominio non deve uscire
+    other = search_index(sample_index, slug, domain="finanza-pubblica")
+    assert all(r["slug"] != slug for r in other)
+    ok = search_index(sample_index, slug, domain="territorio-ambiente")
+    assert ok and ok[0]["slug"] == slug
+
+
+def test_dataset_exact_slug_stays_first_with_marts(sample_index):
+    results = search_index(sample_index, "ispra_ru_base")
+    assert results[0]["type"] == "dataset"
+    assert results[0]["slug"] == "ispra_ru_base"
+
+
+def test_dataset_listing_and_card_expose_published_years(sample_index):
+    from dcl_mcp.context.search import dataset_listing
+
+    rows = {r["slug"]: r for r in dataset_listing(sample_index)}
+    assert rows["ispra_ru_base"]["latest_partition"] == 2024
+    assert "published_years" not in rows["ispra_ru_base"]  # payload compatto
+    assert rows["bdap_entrate_stato"]["latest_partition"] is None
+
+    card = explore_ref(sample_index, "ispra_ru_base")
+    assert card["published_years"] == [2023, 2024]
+
+
 def test_explore_not_found(sample_index):
     assert explore_ref(sample_index, "nope")["found"] is False
 
