@@ -298,9 +298,94 @@ def test_search_mart_domain_filter(sample_index):
     assert search_index(
         sample_index, "mart_comuni", entity_type="mart", domain="territorio-ambiente"
     )
-    assert search_index(
-        sample_index, "mart_comuni", entity_type="mart", domain="finanza-pubblica"
-    ) == []
+    assert (
+        search_index(sample_index, "mart_comuni", entity_type="mart", domain="finanza-pubblica")
+        == []
+    )
+
+
+def test_mart_generic_query_does_not_rank_all_marts_equal(sample_index):
+    """Regressione review: il token generico 'mart' non deve inondare/dominare."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["datasets"]["mit"] = [
+        {
+            "slug": "mit_incidentalita_mensile",
+            "name": "Incidentalita Mensile",
+            "source_id": "mit",
+            "registry_source": "appalti-pubblici",
+            "category": "trasporti",
+            "description": "Incidenti stradali mensili",
+            "mart_refs": ["mit_incidentalita_mensile__mart_mensile"],
+            "location": {"path": "gs://dataciviclab-clean/mit/2024/f.parquet"},
+        }
+    ]
+    index["by_slug"]["mit_incidentalita_mensile"] = {
+        "name": "Incidentalita Mensile",
+        "source_id": "mit",
+        "registry_source": "appalti-pubblici",
+        "domain": None,
+        "category": "trasporti",
+    }
+    for i in range(5):
+        index["marts"][f"altro_{i}__mart_prova"] = {
+            "dataset": f"altro_{i}",
+            "layout": "flat",
+            "location": {"path": f"gs://dataciviclab-mart/altro_{i}/mart_prova.parquet"},
+        }
+    index["marts"]["mit_incidentalita_mensile__mart_mensile"] = {
+        "dataset": "mit_incidentalita_mensile",
+        "layout": "year",
+        "location": {"path": "gs://dataciviclab-mart/mit/mart_mensile.parquet"},
+    }
+    # Catalogo abbastanza grande perché l'IDF non azzeri il dataset pertinente
+    index["datasets"]["vuoti"] = [
+        {
+            "slug": f"vuoto_{i}",
+            "name": f"Dataset vuoto {i}",
+            "source_id": "vuoti",
+            "registry_source": "vuoti",
+            "description": "Nessun dato",
+        }
+        for i in range(30)
+    ]
+
+    results = search_index(index, "mart mensile", limit=10)
+
+    assert results[0]["type"] == "mart"
+    assert results[0]["slug"] == "mit_incidentalita_mensile__mart_mensile"
+    # i dataset pertinenti restano nella prima pagina
+    assert "mit_incidentalita_mensile" in [r["slug"] for r in results if r["type"] == "dataset"]
+    # gli altri mart non hanno tutti lo stesso punteggio massimo
+    other_scores = {
+        r["score"] for r in results if r["type"] == "mart" and r["slug"] != results[0]["slug"]
+    }
+    assert not other_scores or max(other_scores) < results[0]["score"]
+
+
+def test_mart_only_generic_tokens_do_not_inflate(sample_index):
+    """Query formate solo da 'mart' / '__mart': nessuna inondazione di mart."""
+    assert search_index(sample_index, "mart", entity_type="mart") == []
+    assert search_index(sample_index, "__mart", entity_type="mart") == []
+    assert all(r["type"] != "mart" for r in search_index(sample_index, "__mart"))
+
+
+def test_mart_gcs_available_uses_only_mart_location(sample_index):
+    """Un mart senza location non eredita la disponibilità dal dataset padre."""
+    import copy
+
+    index = copy.deepcopy(sample_index)
+    index["marts"]["ispra_ru_base__mart_comuni"].pop("location")
+    result = search_index(index, "mart_comuni", entity_type="mart")[0]
+    assert result["gcs_available"] is False
+
+
+def test_explore_mart_typed_prefix(sample_index):
+    card = explore_ref(sample_index, "mart:ispra_ru_base__mart_comuni")
+    assert card["found"] is True
+    assert card["type"] == "mart"
+    assert card["slug"] == "ispra_ru_base__mart_comuni"
 
 
 def test_dataset_listing_and_card_expose_published_years(sample_index):

@@ -252,6 +252,10 @@ def test_find_invalid_domain_is_honest():
     assert result["ok"] is False
     assert "dominio-inesistente" in result["error"]
     assert "territorio-ambiente" in result["valid_domains"]
+    # domain="" resta "nessun filtro", come in lab_map
+    empty = context_tools.find(query="rifiuti", domain="")
+    assert empty["ok"] is True
+    assert empty["content"]["returned"] >= 1
 
 
 @pytest.mark.contract
@@ -335,6 +339,24 @@ def test_explore_dataset_published_years_and_orphan_marts():
     row = next(r for r in found["results"] if r["slug"] == "mit_incidentalita_mensile")
     assert row["n_marts"] == 1
     assert row["marts"] == ["mit_incidentalita_mensile__mart_mensile"]
+
+
+@pytest.mark.contract
+def test_find_mart_only_tokens_do_not_flood():
+    """Query formate solo da 'mart'/'__mart': nessun match, niente inondazione."""
+    fake = FakeHttpClient()
+    _patch_fetch(fake, "topic_index.json", text=json.dumps(SAMPLE_INDEX))
+    _use_fake(fake)
+
+    for query, entity_type in (
+        ("mart", None),
+        ("__mart", None),
+        ("mart", "mart"),
+        ("__mart", "mart"),
+    ):
+        content = context_tools.find(query=query, type=entity_type)["content"]
+        assert content["total_catalog"] == 0
+        assert content["results"] == []
 
 
 @pytest.mark.contract

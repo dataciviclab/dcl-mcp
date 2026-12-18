@@ -282,7 +282,7 @@ def find(
                 "valid_types": list(ENTITY_TYPES),
             }
         data = ctx_fetch.load_topic_index()
-        if domain is not None:
+        if domain:
             valid_domains = [
                 d.get("slug")
                 for d in (data.get("domains") or [])

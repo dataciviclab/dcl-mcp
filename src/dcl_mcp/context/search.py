@@ -541,6 +541,25 @@ def _mart_entries(topic_index: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return entries
 
 
+def _mart_scoring_query(query: str) -> str:
+    """Query per lo scoring dei mart: il token generico ``mart`` non conta.
+
+    ``mart`` compare in quasi tutti gli slug/table dei mart e non è un campo
+    informativo: usarlo come token dava a tutti i mart lo stesso punteggio
+    (e l'IDF calcolato sui dataset lo rendeva il più pesante). Qui resta solo
+    come segnale di inclusione (``mart_cue``); nello scoring si usano gli
+    altri token. Se la query è solo ``mart``/``__mart`` non ci sono token
+    utili: nessun mart viene restituito.
+    """
+    text = _norm(query)
+    cleaned = re.sub(r"(?<![a-z0-9])mart(?![a-z0-9])", " ", text)
+    if cleaned != text:
+        # "__" e "_" sono separatori di parole: non devono rompere il match
+        # quando il token mart viene rimosso (es. "ispra_ru_base__mart_comuni").
+        cleaned = cleaned.replace("_", " ")
+    return " ".join(cleaned.split())
+
+
 def search_index(
     topic_index: dict[str, Any],
     query: str,
@@ -599,6 +618,21 @@ def search_index(
 
     tokens = _tokenize_query(query)
     idf = _idf_weights(dataset_entries, tokens, word_cache)
+    raw_query = _norm(query)
+    mart_cue = "__" in raw_query or ("mart" in tokens and len(tokens) > 1)
+    mart_query = _mart_scoring_query(query)
+    # "mart"/"__" sono solo segnale di inclusione: per lo scoring si usano i
+    # token sostanziali, altrimenti il token "mart" (presente in quasi tutti
+    # gli slug mart) domina l'IDF e dà lo stesso punteggio a centinaia di mart.
+    # Una query che contiene solo "mart"/"__mart" non ha token utili: non deve
+    # inondare i risultati (per dataset/mart: nessun match).
+    if (
+        (type_filter in (None, "mart"))
+        and not mart_query
+        and ("mart" in tokens or "__" in raw_query)
+    ):
+        return []
+    scoring_query = mart_query if (mart_cue and mart_query) else query
     dataset_by_slug = {ds["slug"]: ds for ds in dataset_entries}
     mart_entries = _mart_entries(topic_index)
     marts_by_dataset: dict[str, list[str]] = {}
@@ -606,12 +640,13 @@ def search_index(
         ds_slug = mart_meta.get("dataset")
         if ds_slug:
             marts_by_dataset.setdefault(str(ds_slug), []).append(mart_slug)
+    original_token_set = set(tokens)
 
     if type_filter in (None, "dataset"):
         for ds in dataset_entries:
             col_text, col_sem = _columns_index_text(ds.get("columns"))
             score = _score_entity(
-                query,
+                scoring_query,
                 [
                     (ds.get("slug"), "slug"),
                     (ds.get("name"), "name"),
@@ -651,9 +686,7 @@ def search_index(
                 item["marts"] = dataset_marts
             results.append(item)
 
-    raw_query = _norm(query)
-    mart_cue = "__" in raw_query or ("mart" in tokens and len(tokens) > 1)
-    if type_filter == "mart" or (type_filter is None and mart_cue):
+    if mart_query and (type_filter == "mart" or (type_filter is None and mart_cue)):
         for mart_slug, mart_meta in mart_entries.items():
             ds_slug = str(mart_meta.get("dataset") or "")
             parent = dataset_by_slug.get(ds_slug) or {}
@@ -673,7 +706,13 @@ def search_index(
                 fields.append((" ".join(str(g) for g in grain), "tag"))
             elif isinstance(grain, str):
                 fields.append((grain, "tag"))
-            score = _score_entity(query, fields, word_cache, idf)
+            score = _score_entity(scoring_query, fields, word_cache, idf)
+            table_tokens = {part for part in str(table).lower().split("_") if part}
+            if len(original_token_set) >= 2 and table_tokens == original_token_set:
+                # La tabella si chiama esattamente come la query (es.
+                # "mart mensile" → mart_mensile): match più specifico dei
+                # mart che contengono solo uno dei token.
+                score = min(400, score + 120)
             if score <= 0:
                 continue
             m_domain = parent.get("domain") or mart_meta.get("domain")
@@ -689,12 +728,11 @@ def search_index(
                     "parent_repo": parent.get("registry_source") or "",
                     "parent_domain": m_domain,
                     "layout": mart_meta.get("layout"),
-                    "gcs_available": bool(
-                        (mart_meta.get("location") or {}).get("path")
-                        or (parent.get("location") or {}).get("path")
-                    ),
+                    # Solo la location del mart: il resolver rifiuta un mart
+                    # senza location anche se il dataset padre ha un parquet.
+                    "gcs_available": bool((mart_meta.get("location") or {}).get("path")),
                     "score": score,
-                    "matched": _matched_fields(query, fields)[:4],
+                    "matched": _matched_fields(scoring_query, fields)[:4],
                 }
             )
 
@@ -703,7 +741,7 @@ def search_index(
             if not isinstance(card, dict):
                 continue
             score = _score_entity(
-                query,
+                scoring_query,
                 [
                     (repo, "slug"),
                     (card.get("description"), "text"),
@@ -736,7 +774,7 @@ def search_index(
             if not isinstance(dom, dict):
                 continue
             score = _score_entity(
-                query,
+                scoring_query,
                 [
                     (dom.get("slug"), "slug"),
                     (dom.get("name"), "name"),
@@ -764,7 +802,7 @@ def search_index(
     if type_filter in (None, "analysis"):
         for a in topic_index.get("analyses") or []:
             score = _score_entity(
-                query,
+                scoring_query,
                 [
                     (a.get("slug"), "slug"),
                     (a.get("name"), "name"),
@@ -814,7 +852,7 @@ def search_index(
         for sid in source_ids:
             card = sources_cards.get(sid) or {}
             score = _score_entity(
-                query,
+                scoring_query,
                 [(sid, "slug"), (card.get("name"), "name")],
                 word_cache,
             )
@@ -986,6 +1024,7 @@ _REF_TYPE_PREFIXES: tuple[tuple[str, str], ...] = (
     ("domain:", "domain"),
     ("source:", "source"),
     ("analysis:", "analysis"),
+    ("mart:", "mart"),
 )
 
 
@@ -1228,7 +1267,7 @@ def explore_ref(topic_index: dict[str, Any], ref: str) -> dict[str, Any]:
     # Mart (slug dataset__table, da mart_refs): collega al dataset padre.
     # L'audit giro 4 notava che marts_hint suggeriva uno slug che explore
     # stesso non risolvava — incoerenza chiusa qui.
-    if forced in (None, "dataset") and "__" in ref:
+    if forced in (None, "dataset", "mart") and "__" in ref:
         ds_part = ref.split("__", 1)[0]
         if ds_part in by_slug:
             base = _dataset_card(ds_part)
