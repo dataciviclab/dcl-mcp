@@ -489,18 +489,25 @@ def dataset_matched_fields(entry: dict[str, Any], query: str) -> list[str]:
     return _matched_fields(query, dataset_fields(entry))[:4]
 
 
-def _dataset_decision_fields(ds: dict[str, Any]) -> dict[str, Any]:
+def _dataset_decision_fields(
+    ds: dict[str, Any], marts: list[str] | None = None
+) -> dict[str, Any]:
     """Campi che servono a scegliere tra candidati senza aprire la card.
 
     `find` restituiva solo slug/nome/score: per distinguere due dataset serviva
     un `explore` per candidato (audit: 34–74 explore per task). Qui passano le
     informazioni che l'agente usa davvero per decidere.
+
+    ``marts`` è la lista unificata (mart_refs + fallback topic_index.marts):
+    ``n_marts`` deve contare la stessa lista mostrata in ``marts``, altrimenti
+    un dataset con mart orfani risulta contraddittorio (0 mart ma lista piena).
     """
     description = (ds.get("description") or "").strip()
     period = ds.get("period") or {}
+    mart_list = list(ds.get("mart_refs") or []) if marts is None else marts
     fields: dict[str, Any] = {
         "n_columns": len(ds.get("columns") or []),
-        "n_marts": len(ds.get("mart_refs") or []),
+        "n_marts": len(mart_list),
         "snapshot_year": dataset_snapshot(ds)["snapshot_year"],
     }
     if description:
@@ -627,6 +634,7 @@ def search_index(
             d_domain = ds.get("domain")
             if domain and d_domain != domain:
                 continue
+            dataset_marts = sorted(marts_by_dataset.get(str(ds.get("slug")), []))
             item = {
                 "type": "dataset",
                 "slug": ds.get("slug"),
@@ -635,9 +643,8 @@ def search_index(
                 "parent_domain": d_domain,
                 "gcs_available": bool((ds.get("location") or {}).get("path")),
                 "score": score,
-                **_dataset_decision_fields(ds),
+                **_dataset_decision_fields(ds, marts=dataset_marts),
             }
-            dataset_marts = sorted(marts_by_dataset.get(str(ds.get("slug")), []))
             if dataset_marts:
                 # Lista compatta (slug): il nome/descrizione del mart arriva da
                 # explore(mart); n_marts resta il conteggio.

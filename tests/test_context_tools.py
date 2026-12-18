@@ -331,6 +331,11 @@ def test_explore_dataset_published_years_and_orphan_marts():
     assert card["published_years"] == [2024, 2025]
     assert card["marts"] == ["mit_incidentalita_mensile__mart_mensile"]
 
+    found = context_tools.find(query="Incidentalita Mensile", type="dataset")["content"]
+    row = next(r for r in found["results"] if r["slug"] == "mit_incidentalita_mensile")
+    assert row["n_marts"] == 1
+    assert row["marts"] == ["mit_incidentalita_mensile__mart_mensile"]
+
 
 @pytest.mark.contract
 def test_find_mart_by_slug_and_dataset_marts():
