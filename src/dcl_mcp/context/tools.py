@@ -465,7 +465,7 @@ def explore(ref: str) -> dict[str, object]:
                 content.pop("columns", None)
                 note = (
                     "Schema del mart non disponibile — "
-                    "apri con SELECT * FROM _data LIMIT 1 (gcs_query)."
+                    "apri con SELECT * FROM _data LIMIT 0 (gcs_query: solo colonne, nessun dato)."
                 )
                 if prior_note:
                     note = f"{note} {prior_note}"

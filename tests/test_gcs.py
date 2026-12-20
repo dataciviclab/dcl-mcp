@@ -579,3 +579,55 @@ def test_apply_env_delegates_to_lab_connectors(monkeypatch):
     monkeypatch.setattr(duck_core, "_apply_env_settings", lambda con: seen.append(con))
     gcs_tools._apply_env(object())
     assert len(seen) == 1
+
+
+# ── hint layer mart + fingerprint SQL ─────────────────────────────────────────
+
+
+@pytest.mark.pure_unit
+def test_resolve_clean_slug_mart_suggerisce_layer(sample_index):
+    """Uno slug dataset__table passato come clean deve dire di usare layer=mart."""
+    with pytest.raises(GcsResolveError, match="layer='mart'"):
+        resolve_clean(sample_index, "anac_bandi_gara__mart_annuale")
+
+
+@pytest.mark.pure_unit
+def test_sql_fingerprint_star_e_filtro():
+    star = gcs_tools._sql_fingerprint("SELECT * FROM _data LIMIT 1")
+    assert star["star"] is True and star["filtered"] is False
+    agg = gcs_tools._sql_fingerprint(
+        "select anno, count(*) from _data where anno = 2025 group by 1"
+    )
+    assert agg["star"] is False and agg["filtered"] is True
+    assert len(agg["sql_hash"]) == 8 and agg["sql_len"] > 0
+
+
+@pytest.mark.contract
+def test_gcs_query_telemetria_registra_fingerprint_sql(monkeypatch, tmp_path, sample_index):
+    import json
+
+    import duckdb
+
+    parquet = tmp_path / "demo_clean.parquet"
+    duckdb.execute(
+        f"COPY (SELECT 1 AS anno, 'Roma' AS comune UNION ALL SELECT 2, 'Milano') "
+        f"TO '{parquet}' (FORMAT PARQUET)"
+    )
+    fake_resolved = {
+        "slug": "demo_tel",
+        "layer": "clean",
+        "gs_path": f"gs://dataciviclab-clean/demo/{parquet.name}",
+        "read_paths": [str(parquet)],
+    }
+    monkeypatch.setattr(gcs_tools, "load_topic_index", lambda: sample_index)
+    monkeypatch.setattr(gcs_tools, "resolve", lambda *_a, **_k: fake_resolved)
+    monkeypatch.setattr(gcs_tools.cache, "local_paths", lambda *_a, **_k: None)
+    target = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("DCL_MCP_SEARCH_LOG", str(target))
+
+    result = gcs_tools.gcs_query(slug="demo_tel", sql="SELECT * FROM _data WHERE anno = 1")
+    assert result["ok"] is True
+    line = json.loads(target.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["tool"] == "gcs_query"
+    assert line["star"] is True and line["filtered"] is True
+    assert line["sql_len"] > 0 and len(line["sql_hash"]) == 8

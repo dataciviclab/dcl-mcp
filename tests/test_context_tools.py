@@ -565,7 +565,7 @@ def test_explore_mart_without_schema_drops_parent_columns(monkeypatch):
     assert "columns" not in content
     assert "gcs_path" not in content
     assert "query_hint" not in content
-    assert "SELECT * FROM _data LIMIT 1" in content["note"]
+    assert "SELECT * FROM _data LIMIT 0" in content["note"]
 
 
 # ── _search_github_issues ─────────────────────────────────────────────────────
