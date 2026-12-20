@@ -19,8 +19,9 @@ Regole:
   path remoti originali;
 - il conteggio è per processo: evita di materializzare file grandi per
   slug interrogati una volta sola;
-- l'elenco dei file (glob) è riscritto al massimo una volta al giorno
-  (``_INDEX_TTL``), così un anno nuovo prima o poi entra.
+- l'indice dei file (glob) scade allo stesso TTL della verifica file
+  (``DCL_MCP_CACHE_TTL``, default 600 s) e viene riespanso: un anno/parquet
+  nuovo entra senza aspettare.
 """
 
 from __future__ import annotations
@@ -41,8 +42,12 @@ _MAX_MB_ENV = "DCL_MCP_CACHE_MAX_MB"
 _DEFAULT_THRESHOLD = 3
 _DEFAULT_TTL = 600.0
 _DEFAULT_MAX_MB = 25
-_INDEX_TTL = 24 * 3600
 _USER_AGENT = "dcl-mcp-cache/0.1"
+
+
+def _now() -> float:
+    """Ora corrente (iniettabile nei test per la scadenza indice/TTL)."""
+    return time.time()
 
 # Stato di processo (non condiviso): conteggio usi per slug + verifiche fresche.
 _counts: dict[str, int] = {}
@@ -213,7 +218,7 @@ def _ensure_local(url: str, root: Path, info: dict[str, Any] | None = None) -> s
                 "url": url,
                 "etag": info.get("etag"),
                 "size": data.stat().st_size,
-                "fetched_at": int(time.time()),
+                "fetched_at": int(_now()),
             }
         ),
         encoding="utf-8",
@@ -251,13 +256,28 @@ def _materialize(slug: str, urls: list[str], root: Path) -> list[str] | None:
     return [_ensure_local(url, root, info=infos[url]) for url in urls]
 
 
+def _write_index(slug: str, root: Path, read_paths: list[str], urls: list[str]) -> None:
+    _index_path(slug, root).write_text(
+        json.dumps(
+            {
+                "slug": slug,
+                "read_paths": list(read_paths),
+                "files": urls,
+                "expanded_at": int(_now()),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def local_paths(slug: str, read_paths: list[str]) -> list[str] | None:
     """Path locali materializzati per ``slug``, o ``None`` per leggere da remoto.
 
     Se l'indice esiste ed è coerente con ``read_paths`` usa la cache (verificando
-    gli ETag con HEAD, una volta per processo/TTL). Altrimenti conta gli usi di
-    questo processo e materializza al superamento della soglia, solo se la
-    dimensione totale sta nel tetto.
+    gli ETag con HEAD, una volta per processo/TTL). Se l'indice è più vecchio del
+    TTL viene riespanso (glob) e ri-materializzato: un nuovo parquet entra senza
+    aspettare. Senza indice conta gli usi di questo processo e materializza al
+    superamento della soglia, solo se la dimensione totale sta nel tetto.
     """
     try:
         root = cache_dir()
@@ -266,12 +286,17 @@ def local_paths(slug: str, read_paths: list[str]) -> list[str] | None:
         index = _load_index(slug, root)
         if index is not None and index.get("read_paths") != list(read_paths):
             index = None
-        if (
-            index is not None
-            and index.get("files")
-            and time.time() - float(index.get("expanded_at") or 0) < _INDEX_TTL
-        ):
-            return [_ensure_local(url, root) for url in index["files"]]
+        if index is not None and index.get("files"):
+            age = _now() - float(index.get("expanded_at") or 0)
+            if age < _ttl():
+                return [_ensure_local(url, root) for url in index["files"]]
+            # Indice scaduto: riespandi (glob) e aggiorna i file.
+            urls = _expand_https(read_paths)
+            paths = _materialize(slug, urls, root)
+            if paths is None:
+                return None
+            _write_index(slug, root, read_paths, urls)
+            return paths
         count = _counts.get(slug, 0) + 1
         _counts[slug] = count
         if count < _threshold():
@@ -280,17 +305,7 @@ def local_paths(slug: str, read_paths: list[str]) -> list[str] | None:
         paths = _materialize(slug, urls, root)
         if paths is None:
             return None
-        _index_path(slug, root).write_text(
-            json.dumps(
-                {
-                    "slug": slug,
-                    "read_paths": list(read_paths),
-                    "files": urls,
-                    "expanded_at": int(time.time()),
-                }
-            ),
-            encoding="utf-8",
-        )
+        _write_index(slug, root, read_paths, urls)
         return paths
     except Exception:
         # La cache è un'ottimizzazione: qualunque errore torna al remoto.

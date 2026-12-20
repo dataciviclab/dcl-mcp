@@ -93,6 +93,20 @@ Per altri client che usano il formato `mcpServers`, l'entry è
 | `DCL_MCP_ENV_FILE` | Path a un file `.env` (fallback: `.env` cercato verso l'alto dal cwd) | no |
 | `ACB_REPO` / `ACB_BRANCH` | Sorgente artefatti contesto (default: ACB, branch `context`) | no |
 | `DCL_MCP_SEARCH_LOG` | Path JSONL del log locale delle chiamate (`find`/`explore`/`lab_map`/`gcs_query`); spento se assente | no |
+| `DCL_MCP_CACHE_DIR` | Directory della cache su disco dei parquet di `gcs_query` (default: `~/.cache/dcl-mcp/parquet`) | no |
+| `DCL_MCP_CACHE_THRESHOLD` | Usi dello stesso slug nel processo prima di materializzare in cache (default: 3) | no |
+| `DCL_MCP_CACHE_TTL` | Secondi di validità della verifica HEAD e dell'indice dei glob (default: 600) | no |
+| `DCL_MCP_CACHE_MAX_MB` | Tetto per slug: oltre, niente materializzazione (default: 25 MB) | no |
+
+### Cache di `gcs_query`
+
+`gcs_query` materializza in `~/.cache/dcl-mcp/parquet` i file di uno slug
+dopo 3 usi nello stesso processo, con sidecar ETag/size e verifica HEAD.
+Tetto **25 MB per slug**: i clean multi-anno da centinaia di MB vengono
+saltati (nessun download). L'indice dei glob scade allo stesso TTL (10
+minuti): alla scadenza il glob viene riespanso, così un nuovo anno/parquet
+entra; ogni errore di rete o disco fa tornare ai path remoti. La risposta su
+`layer=clean` include `marts` e un `hint` verso `layer='mart'`.
 
 ## Riferimento tool
 
@@ -109,7 +123,7 @@ Per altri client che usano il formato `mcpServers`, l'entry è
 | | `github_get_discussion(include_comments=)` | Legge una discussion, con commenti e reply |
 | | `github_create_discussion` | Apre una discussion |
 | | `github_add_discussion_comment` | Commenta una discussion |
-| **GCS** | `gcs_query(slug, sql, layer=, limit=)` | SELECT/CTE read-only sui parquet pubblici |
+| **GCS** | `gcs_query(slug, sql, layer=, limit=)` | SELECT/CTE read-only sui parquet pubblici; su clean restituisce `marts` e un hint verso `layer='mart'` |
 
 Ogni risposta ha `ok` (anche gli errori, con `error`/`message`). I tool che
 leggono il catalogo espongono `as_of` (quando è stato costruito) e le card

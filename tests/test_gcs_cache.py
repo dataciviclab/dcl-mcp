@@ -124,3 +124,43 @@ def test_slug_oltre_il_tetto_viene_saltato(monkeypatch):
     # lo slug resta saltato per il processo: niente altre HEAD a ogni query
     assert cache.local_paths("slug", [URL_A]) is None
     assert len(fake.probes) == n_probe
+
+
+def test_nuovo_file_nel_glob_entra_dopo_il_ttl(monkeypatch):
+    """Un parquet aggiunto al glob dopo la materializzazione deve entrare
+    alla scadenza del TTL (l'indice non resta fermo 24h)."""
+    fake = _Fake()
+    monkeypatch.setattr(cache, "_probe", fake.probe)
+    monkeypatch.setattr(cache, "_download", fake.download)
+
+    now = [1000.0]
+    monkeypatch.setattr(cache, "_now", lambda: now[0])
+    urls = [[URL_A]]
+    expands: list[list[str]] = []
+
+    def expand(_read_paths):
+        expands.append(list(urls[0]))
+        return list(urls[0])
+
+    monkeypatch.setattr(cache, "_expand_https", expand)
+    glob = ["gs://dataciviclab-clean/x/*/x_clean.parquet"]
+
+    assert cache.local_paths("slug", glob) is None
+    paths = cache.local_paths("slug", glob)
+    assert paths is not None and len(paths) == 1 and len(expands) == 1
+
+    # Nuovo parquet pubblicato: entro il TTL l'indice è ancora quello.
+    url_b = URL_A.replace("x_clean", "y_clean")
+    urls[0] = [URL_A, url_b]
+    cache.clear_state()  # processo nuovo
+    now[0] += 100  # < TTL (600)
+    paths = cache.local_paths("slug", glob)
+    assert paths is not None and len(paths) == 1 and len(expands) == 1
+
+    # Scaduto il TTL: glob riespanso, nuovo file materializzato.
+    cache.clear_state()
+    now[0] += 700
+    paths = cache.local_paths("slug", glob)
+    assert paths is not None and len(paths) == 2
+    assert len(expands) == 2
+    assert set(fake.downloads) == {URL_A, url_b}
