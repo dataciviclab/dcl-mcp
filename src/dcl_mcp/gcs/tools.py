@@ -19,6 +19,7 @@ from typing import Any
 from dcl_mcp import telemetry
 from dcl_mcp.app import mcp
 from dcl_mcp.context.fetch import load_topic_index
+from dcl_mcp.context.search import marts_for_dataset
 from dcl_mcp.gcs import cache
 from dcl_mcp.gcs.resolver import GcsResolveError, resolve, validate_sql
 from dcl_mcp.guards import guard_ok
@@ -153,7 +154,9 @@ def _run_query(read_paths: list[str], sql: str, limit: int) -> tuple[list[str], 
         "SELECT read-only su un dataset clean o mart pubblicato sui bucket "
         "publici del Lab (dataciviclab-clean / dataciviclab-mart). "
         "slug= del dataset (layer=clean, default) o mart dataset__table "
-        "(layer=mart). La query deve referenziare la tabella `_data` "
+        "(layer=mart). I mart sono più piccoli e veloci del clean: se il "
+        "dataset ne ha (campo `marts` in explore() o nella risposta), "
+        "preferiscili quando bastano. La query deve referenziare la tabella `_data` "
         "(es. SELECT anno, count(*) FROM _data GROUP BY anno); sono ammesse "
         "anche CTE (WITH … SELECT). "
         "Una sola istruzione, limit= max righe in output (default 100, max 500). "
@@ -223,6 +226,24 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
             }
             if requested > _MAX_LIMIT:
                 payload["limit_clamped"] = f"{requested} → {_MAX_LIMIT} (max consentito)"
+            hints: list[str] = []
+            if resolved["layer"] == "clean":
+                marts = marts_for_dataset(topic, resolved.get("dataset") or resolved["slug"])
+                if marts:
+                    payload["marts"] = marts
+                    sample = ", ".join(marts[:4]) + ("…" if len(marts) > 4 else "")
+                    hints.append(
+                        f"Questo dataset ha {len(marts)} mart ({sample}): se basta "
+                        "un'aggregazione usa layer='mart' (file più piccoli e query "
+                        "più veloci); explore(slug_mart) dà le colonne."
+                    )
+            if sql_fp.get("star") and len(rows) <= 5:
+                hints.append(
+                    "SELECT * legge tutte le colonne: per lo schema usa "
+                    "SELECT * FROM _data LIMIT 0 (nessun dato) o explore(slug)."
+                )
+            if hints:
+                payload["hint"] = " ".join(hints)
             # Aggiornamento della pipeline per il dataset dietro lo slug.
             signal = signal_index(load_topic_index()).get(
                 resolved.get("dataset") or resolved["slug"]

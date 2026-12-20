@@ -631,3 +631,42 @@ def test_gcs_query_telemetria_registra_fingerprint_sql(monkeypatch, tmp_path, sa
     assert line["tool"] == "gcs_query"
     assert line["star"] is True and line["filtered"] is True
     assert line["sql_len"] > 0 and len(line["sql_hash"]) == 8
+
+
+@pytest.mark.pure_unit
+def test_marts_for_dataset_da_topic_index(sample_index):
+    from dcl_mcp.context.search import marts_for_dataset
+
+    assert marts_for_dataset(sample_index, "ispra_ru_base") == ["ispra_ru_base__mart_comuni"]
+    assert marts_for_dataset(sample_index, "nope") == []
+
+
+@pytest.mark.contract
+def test_gcs_query_clean_suggerisce_mart_e_limite_schema(monkeypatch, tmp_path, sample_index):
+    """Su clean con mart disponibili: elenco mart + hint; su SELECT * anche LIMIT 0."""
+    import duckdb
+
+    parquet = tmp_path / "x.parquet"
+    duckdb.execute(
+        f"COPY (SELECT 1 AS anno, 'Roma' AS comune) TO '{parquet}' (FORMAT PARQUET)"
+    )
+    fake_resolved = {
+        "slug": "ispra_ru_base",
+        "layer": "clean",
+        "gs_path": f"gs://dataciviclab-clean/demo/{parquet.name}",
+        "read_paths": [str(parquet)],
+    }
+    monkeypatch.setattr(gcs_tools, "load_topic_index", lambda: sample_index)
+    monkeypatch.setattr(gcs_tools, "resolve", lambda *_a, **_k: fake_resolved)
+    monkeypatch.setattr(gcs_tools.cache, "local_paths", lambda *_a, **_k: None)
+
+    r = gcs_tools.gcs_query(slug="ispra_ru_base", sql="SELECT * FROM _data LIMIT 1", layer="clean")
+    assert r["ok"] is True
+    assert r["marts"] == ["ispra_ru_base__mart_comuni"]
+    assert "layer='mart'" in r["hint"]
+    assert "LIMIT 0" in r["hint"]
+
+    r2 = gcs_tools.gcs_query(slug="ispra_ru_base", sql="SELECT anno FROM _data", layer="clean")
+    assert r2["ok"] is True
+    assert "marts" in r2 and "layer='mart'" in r2["hint"]
+    assert "SELECT * legge" not in r2["hint"]
