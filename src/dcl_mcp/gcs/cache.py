@@ -133,6 +133,19 @@ def _probe(url: str) -> dict[str, Any]:
     return info
 
 
+def _response_chunks(response: Any) -> Any:
+    """Chunk del body se esposti, altrimenti il body intero.
+
+    ``ResponseLike`` di lab-connectors non dichiara ``iter_content`` (lo
+    espongono ``requests.Response`` e il fallback minimo): il getattr evita di
+    dipendere dal protocollo, come in toolkit ``_response_chunks``.
+    """
+    iter_content = getattr(response, "iter_content", None)
+    if callable(iter_content):
+        return iter_content(chunk_size=1 << 20)
+    return [response.content]
+
+
 def _download(url: str, target: Path) -> None:
     from lab_connectors.http import HttpClient
 
@@ -146,7 +159,7 @@ def _download(url: str, target: Path) -> None:
     tmp = target.with_name(target.name + ".part")
     try:
         with tmp.open("wb") as handle:
-            for chunk in response.iter_content(chunk_size=1 << 20):
+            for chunk in _response_chunks(response):
                 if chunk:
                     handle.write(chunk)
         os.replace(tmp, target)
