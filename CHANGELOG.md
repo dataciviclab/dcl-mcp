@@ -5,6 +5,25 @@ Storia completa: `git log`.
 
 ## [Unreleased]
 
+### Added — gcs_query: cache, nudge ai mart, LIMIT 0 (2026-12-20)
+
+- Cache su disco per slug (`DCL_MCP_CACHE_DIR`, default `~/.cache/dcl-mcp/parquet`):
+  dopo `DCL_MCP_CACHE_THRESHOLD` usi nello stesso processo (default 3)
+  materializza i file con sidecar ETag/size e verifica HEAD (`TtlCache`);
+  l'indice dei glob scade con `DCL_MCP_CACHE_TTL` (default 600 s) e viene
+  riespanso, così un nuovo anno/parquet entra. Tetto `DCL_MCP_CACHE_MAX_MB`
+  (default 25 MB): i clean multi-anno non vengono materializzati. Ogni
+  errore → path remoti.
+- `gcs_query` su `layer=clean` aggiunge `marts` (slug) e un `hint` verso
+  `layer='mart'`; con `SELECT *` e poche righe un `hint` verso `LIMIT 0` /
+  `explore`.
+- `SELECT * FROM _data LIMIT 0` (solo schema, nessun dato) al posto di
+  `LIMIT 1` nei messaggi d'errore e nella nota di `explore`.
+- Slug mart (`dataset__table`) passato con `layer=clean`: l'errore dice di
+  ripetere con `layer='mart'`.
+- Telemetria `gcs_query`: `sql_len`, `sql_hash`, `star`, `filtered` (mai il
+  testo SQL).
+
 ### Added — metadati mart (2026-12-18)
 
 - `explore(mart)` e `find(type="mart")` espongono `primary_key` (il grano

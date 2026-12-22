@@ -9,7 +9,9 @@ senza clonare il multi-repo.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import threading
 import time
 from typing import Any
@@ -17,12 +19,33 @@ from typing import Any
 from dcl_mcp import telemetry
 from dcl_mcp.app import mcp
 from dcl_mcp.context.fetch import load_topic_index
+from dcl_mcp.context.search import marts_for_dataset
+from dcl_mcp.gcs import cache
 from dcl_mcp.gcs.resolver import GcsResolveError, resolve, validate_sql
 from dcl_mcp.guards import guard_ok
 from dcl_mcp.provenance import catalog_meta, signal_index, snapshot_year
 
 _MAX_LIMIT = 500
 _DEFAULT_LIMIT = 100
+
+_SQL_STAR = re.compile(r"(?is)^\s*select\s+(?:distinct\s+)?\*")
+_SQL_WHERE = re.compile(r"(?is)\bwhere\b")
+
+
+def _sql_fingerprint(sql: str) -> dict[str, Any]:
+    """Metadati leggeri della SQL per la telemetria (mai il testo).
+
+    ``star``/``filtered`` dicono se la query legge tutte le colonne o ha un
+    filtro: servono a leggere il consumo (le ``SELECT * … LIMIT n`` di
+    esplorazione sono le più care).
+    """
+    norm = " ".join(str(sql).split())
+    return {
+        "sql_len": len(norm),
+        "sql_hash": hashlib.sha1(norm.encode("utf-8")).hexdigest()[:8],
+        "star": bool(_SQL_STAR.match(norm)),
+        "filtered": bool(_SQL_WHERE.search(norm)),
+    }
 
 # Connessione DuckDB riusata tra le chiamate. La prima query su un glob
 # multi-file paga la listing del bucket (~2 s); le successive nella stessa
@@ -131,7 +154,9 @@ def _run_query(read_paths: list[str], sql: str, limit: int) -> tuple[list[str], 
         "SELECT read-only su un dataset clean o mart pubblicato sui bucket "
         "publici del Lab (dataciviclab-clean / dataciviclab-mart). "
         "slug= del dataset (layer=clean, default) o mart dataset__table "
-        "(layer=mart). La query deve referenziare la tabella `_data` "
+        "(layer=mart). I mart sono più piccoli e veloci del clean: se il "
+        "dataset ne ha (campo `marts` in explore() o nella risposta), "
+        "preferiscili quando bastano. La query deve referenziare la tabella `_data` "
         "(es. SELECT anno, count(*) FROM _data GROUP BY anno); sono ammesse "
         "anche CTE (WITH … SELECT). "
         "Una sola istruzione, limit= max righe in output (default 100, max 500). "
@@ -139,7 +164,9 @@ def _run_query(read_paths: list[str], sql: str, limit: int) -> tuple[list[str], 
         "(quando è stato costruito il catalogo) e l'aggiornamento della "
         "pipeline (last_run, run_year): servono a datare un numero. "
         "Scopri gli slug con find()/explore() — explore restituisce anche "
-        "columns, gcs_path, published_years e i metadati della fonte. Serve "
+        "columns, gcs_path, published_years e i metadati della fonte. "
+        "Per vedere le colonne senza leggere dati: explore(slug) oppure "
+        "`SELECT * FROM _data LIMIT 0`. Serve "
         "solo per i dati pubblicati (clean/mart): per raw/contratti/pipeline "
         "usa la CLI `toolkit` sul repo locale."
     ),
@@ -150,6 +177,7 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
 
     def _exec() -> dict[str, Any]:
         started = time.perf_counter()
+        sql_fp = _sql_fingerprint(sql)
         try:
             requested = int(limit) if limit else _DEFAULT_LIMIT
             safe_limit = max(1, min(requested, _MAX_LIMIT))
@@ -159,17 +187,24 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
             topic = load_topic_index()
             resolved = resolve(topic, slug, layer=layer)
             query = validate_sql(sql)
+            # Cache su disco dopo N usi dello stesso slug (vedi gcs/cache.py):
+            # se disponibile si legge da locale, altrimenti dai path remoti.
+            read_paths = cache.local_paths(resolved["slug"], resolved["read_paths"]) or resolved[
+                "read_paths"
+            ]
             # Leggi una riga in più del limite richiesto: serve a distinguere
             # "esattamente `limit` righe" (non troncato) da "ce n'erano altre".
             try:
-                columns, rows = _run_query(resolved["read_paths"], query, safe_limit + 1)
+                columns, rows = _run_query(read_paths, query, safe_limit + 1)
             except GcsResolveError:
                 raise
             except Exception as exc:
                 # Errore di binding/execution DuckDB: dillo come errore della
-                # query, non come guasto del tool.
+                # query, non come guasto del tool. LIMIT 0 restituisce solo lo
+                # schema (nessun byte di dati): molto meglio di LIMIT 1.
                 raise GcsResolveError(
-                    f"Query fallita: {exc}. Controlla le colonne con SELECT * FROM _data LIMIT 1."
+                    f"Query fallita: {exc}. Controlla le colonne con "
+                    "SELECT * FROM _data LIMIT 0 (solo schema) o explore(slug)."
                 ) from exc
             truncated = len(rows) > safe_limit
             rows = rows[:safe_limit]
@@ -191,6 +226,24 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
             }
             if requested > _MAX_LIMIT:
                 payload["limit_clamped"] = f"{requested} → {_MAX_LIMIT} (max consentito)"
+            hints: list[str] = []
+            if resolved["layer"] == "clean":
+                marts = marts_for_dataset(topic, resolved.get("dataset") or resolved["slug"])
+                if marts:
+                    payload["marts"] = marts
+                    sample = ", ".join(marts[:4]) + ("…" if len(marts) > 4 else "")
+                    hints.append(
+                        f"Questo dataset ha {len(marts)} mart ({sample}): se basta "
+                        "un'aggregazione usa layer='mart' (file più piccoli e query "
+                        "più veloci); explore(slug_mart) dà le colonne."
+                    )
+            if sql_fp.get("star") and len(rows) <= 5:
+                hints.append(
+                    "SELECT * legge tutte le colonne: per lo schema usa "
+                    "SELECT * FROM _data LIMIT 0 (nessun dato) o explore(slug)."
+                )
+            if hints:
+                payload["hint"] = " ".join(hints)
             # Aggiornamento della pipeline per il dataset dietro lo slug.
             signal = signal_index(load_topic_index()).get(
                 resolved.get("dataset") or resolved["slug"]
@@ -199,7 +252,12 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
                 payload.update(signal)
             telemetry.record(
                 "gcs_query",
-                {"slug": resolved["slug"], "layer": resolved["layer"], "limit": safe_limit},
+                {
+                    "slug": resolved["slug"],
+                    "layer": resolved["layer"],
+                    "limit": safe_limit,
+                    **sql_fp,
+                },
                 {"n_rows": len(rows), "truncated": truncated, "ok": True},
                 int((time.perf_counter() - started) * 1000),
             )
@@ -207,7 +265,7 @@ def gcs_query(slug: str, sql: str, layer: str = "clean", limit: int = 100) -> di
         except GcsResolveError as exc:
             telemetry.record(
                 "gcs_query",
-                {"slug": slug, "layer": layer},
+                {"slug": slug, "layer": layer, **sql_fp},
                 {"ok": False, "error": str(exc)[:200]},
                 int((time.perf_counter() - started) * 1000),
             )

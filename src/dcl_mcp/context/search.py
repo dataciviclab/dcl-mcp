@@ -639,6 +639,18 @@ def _mart_entries(topic_index: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return entries
 
 
+def marts_for_dataset(topic_index: dict[str, Any], slug: str) -> list[str]:
+    """Slug dei mart pubblicati per un dataset (da ``topic_index.marts``).
+
+    Fonte unica per chi deve suggerire ``layer='mart'`` invece del clean.
+    """
+    return sorted(
+        mart_slug
+        for mart_slug, meta in _mart_entries(topic_index).items()
+        if meta.get("dataset") == slug
+    )
+
+
 def _mart_scoring_query(query: str) -> str:
     """Query per lo scoring dei mart: il token generico ``mart`` non conta.
 

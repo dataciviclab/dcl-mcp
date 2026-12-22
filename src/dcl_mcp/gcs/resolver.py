@@ -70,8 +70,14 @@ def resolve_clean(topic_index: dict[str, Any], slug: str) -> dict[str, Any]:
     """Risolvi un dataset clean: location dal topic_index (artefatto ACB)."""
     ds = find_dataset_entry(topic_index, slug)
     if ds is None:
+        hint = ""
+        if "__" in slug:
+            hint = (
+                f" '{slug}' ha la forma di uno slug mart (dataset__table): "
+                "ripeti con layer='mart'."
+            )
         raise GcsResolveError(
-            f"Dataset '{slug}' non trovato nel catalogo. Usa find() per scoprire gli slug."
+            f"Dataset '{slug}' non trovato nel catalogo. Usa find() per scoprire gli slug.{hint}"
         )
     location = ds.get("location") or {}
     path = location.get("path") or ""
