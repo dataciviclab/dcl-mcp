@@ -64,7 +64,7 @@ github_add_discussion_comment(number=123, body=…)
 ## Installazione
 
 ```bash
-pip install "lab-connectors[mcp,duckdb] @ git+https://github.com/dataciviclab/lab-connectors.git"
+pip install "lab-connectors[mcp,duckdb]==0.22.0"
 pip install "dcl-mcp @ git+https://github.com/dataciviclab/dcl-mcp.git"
 ```
 
