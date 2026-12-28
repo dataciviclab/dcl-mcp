@@ -19,7 +19,7 @@ import json
 import re
 from typing import Any
 
-from lab_connectors.gcs.paths import CLEAN_BUCKET, MART_BUCKET, parse_gs_url, public_url
+from lab_connectors.gcs import CLEAN_BUCKET, MART_BUCKET, parse_gs_url, public_url
 from lab_connectors.mcp import TtlCache, get_mcp_logger
 from lab_connectors.registry import load_registry_github
 

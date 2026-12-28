@@ -114,7 +114,7 @@ def _index_path(slug: str, root: Path) -> Path:
 
 def _expand_https(read_paths: list[str]) -> list[str]:
     """URL HTTPS concreti dai path risolti (espande i glob ``gs://``)."""
-    from lab_connectors.gcs.paths import expand_glob, public_url
+    from lab_connectors.gcs import expand_glob, public_url
 
     urls: list[str] = []
     for path in read_paths:
@@ -130,7 +130,7 @@ def _expand_https(read_paths: list[str]) -> list[str]:
 
 
 def _probe(url: str) -> dict[str, Any]:
-    from lab_connectors.http.probe import probe_url_headers
+    from lab_connectors.http import probe_url_headers
 
     info = probe_url_headers(url, timeout=15, user_agent=_USER_AGENT)
     if info.get("status_code") != 200:
