@@ -17,7 +17,7 @@ from dcl_mcp import __version__
 
 SERVER_NAME = "dataciviclab"
 
-# Identità del client nei usage log GCS (vedi `client_name` in lab-connectors):
+# Identità del client nei usage log GCS (letta da `open_connection` in lab-connectors):
 # senza, le query dell'MCP risultano `duckdb/vX python/3.12` e non si
 # distinguono da build, dashboard o script. Deve precedere ogni connessione.
 os.environ.setdefault("DCL_CLIENT_NAME", f"dcl-mcp/{__version__}")

@@ -10,11 +10,12 @@ senza clonare il multi-repo.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import threading
 import time
 from typing import Any
+
+from lab_connectors.duckdb import gcs_httpfs_config, open_connection
 
 from dcl_mcp import telemetry
 from dcl_mcp.app import mcp
@@ -56,47 +57,20 @@ _CONN_LOCK = threading.Lock()
 _CONN: Any = None
 
 
-def _apply_env(con: Any) -> None:
-    """Applica i SET da env di lab-connectors (DUCKDB_THREADS, …).
-
-    `_persistent_conn` ricostruisce `safe_connect` a mano: senza questo, le
-    variabili che il Lab usa per ridurre il picco di memoria non avrebbero
-    effetto proprio sul processo che tiene viva una connessione da 2 GB.
-    """
-    from lab_connectors.duckdb.core import _apply_env_settings
-
-    _apply_env_settings(con)
-
-
 def _persistent_conn() -> Any:
     """Connessione DuckDB condivisa, creata alla prima query.
 
-    Riusa la config GCS di lab-connectors (`GCS_S3_CONFIG`); il bootstrap
-    (INSTALL/LOAD httpfs) è qui perché `gcs_connect` è un context manager
-    pensato per una query sola. Quando lab-connectors esporrà una factory,
-    questa funzione diventa un wrapper.
+    Delega a ``lab_connectors.duckdb.open_connection`` la configurazione
+    Lab (memory limit, identità ``DCL_CLIENT_NAME``, limiti da env,
+    estensioni httpfs e config GCS). Il riuso e la chiusura restano qui.
     """
     global _CONN
     if _CONN is None:
-        import duckdb
-        from lab_connectors.duckdb.core import GCS_S3_CONFIG, client_name
-
-        con = duckdb.connect(
+        _CONN = open_connection(
             ":memory:",
-            config={
-                "memory_limit": os.environ.get("DUCKDB_MEMORY_LIMIT", "2GB"),
-                # Identità nei usage log GCS: `custom_user_agent` si può
-                # impostare solo qui, non con SET dopo l'apertura.
-                "custom_user_agent": client_name(),
-            },
+            extensions=["httpfs"],
+            config=gcs_httpfs_config(),
         )
-        con.execute("PRAGMA disable_progress_bar")
-        con.execute("INSTALL httpfs")
-        con.execute("LOAD httpfs")
-        for key, value in GCS_S3_CONFIG.items():
-            con.execute(f"SET {key} = '{value}'")
-        _apply_env(con)
-        _CONN = con
     return _CONN
 
 

@@ -570,15 +570,31 @@ def test_reset_connection_closes_and_forgets(monkeypatch):
     assert gcs_tools._CONN is None
 
 
-@pytest.mark.policy
-def test_apply_env_delegates_to_lab_connectors(monkeypatch):
-    """I SET da env (DUCKDB_THREADS, …) arrivano alla connessione persistente."""
-    from lab_connectors.duckdb import core as duck_core
+@pytest.mark.contract
+def test_persistent_connection_uses_lc_open_connection(monkeypatch):
+    """La connessione persistente delega a open_connection con config GCS pubblica."""
+    sentinel = object()
+    calls: dict[str, object] = {}
 
-    seen = []
-    monkeypatch.setattr(duck_core, "_apply_env_settings", lambda con: seen.append(con))
-    gcs_tools._apply_env(object())
-    assert len(seen) == 1
+    def fake_open_connection(
+        database: str = ":memory:",
+        extensions: list[str] | None = None,
+        config: dict[str, object] | None = None,
+        client: str | None = None,
+    ) -> object:
+        calls.update(database=database, extensions=extensions, config=config, client=client)
+        return sentinel
+
+    monkeypatch.setattr(gcs_tools, "open_connection", fake_open_connection)
+    monkeypatch.setattr(gcs_tools, "_CONN", None)
+    assert gcs_tools._persistent_conn() is sentinel
+    assert calls["database"] == ":memory:"
+    assert calls["extensions"] == ["httpfs"]
+    assert calls["client"] is None
+    config = calls["config"]
+    assert isinstance(config, dict)
+    assert config["s3_endpoint"] == "storage.googleapis.com"
+    assert config["s3_use_ssl"] == "true"
 
 
 # ── hint layer mart + fingerprint SQL ─────────────────────────────────────────
